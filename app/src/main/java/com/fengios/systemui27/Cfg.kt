@@ -42,4 +42,21 @@ class Cfg(ctx: Context) {
 
     /** 0 = otomatis (gesture sendiri hanya jika sistem bukan gesture), 1 = selalu, 2 = tidak (hanya tampilan) */
     val ownGesture get() = i("ownGesture", 0)
+
+    // jam & angka baterai
+    val showTime get() = b("showTime", true)
+    val batSize get() = i("batSize", 100)       // persen ukuran angka di baterai
+
+    // ikon status tambahan (muncul hanya saat aktif)
+    val showNet get() = b("showNet", true)      // teks 5G/LTE
+    val icAirplane get() = b("icAirplane", true)
+    val icSilent get() = b("icSilent", true)
+    val icDnd get() = b("icDnd", true)
+    val icBt get() = b("icBt", true)
+    val icLoc get() = b("icLoc", false)
+    val icVpn get() = b("icVpn", true)
+
+    // animasi
+    val anim get() = b("anim", true)
+    val chargeAnim get() = b("chargeAnim", true)
 }

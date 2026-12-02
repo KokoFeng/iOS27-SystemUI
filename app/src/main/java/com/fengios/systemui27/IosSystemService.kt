@@ -12,6 +12,11 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.location.LocationManager
+import android.media.AudioManager
+import android.net.wifi.SupplicantState
+import android.app.NotificationManager
+import android.telephony.SubscriptionManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -65,6 +70,17 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private var chg = false
     private var psave = false
     private var sigLvl = 4
+    private var sig2Lvl = -2
+    private var dataSub = -1
+    private var air = false
+    private var silentS = false
+    private var dndS = false
+    private var locS = false
+    private var btS = false
+    private var vpnS = false
+    private var cbWifi = false
+    private var vpnCb: ConnectivityManager.NetworkCallback? = null
+    private val telRegs = ArrayList<Pair<TelephonyManager, Any>>()
     private var baseType = 0
     private var overrideType = 0
     private var netT = ""
@@ -78,8 +94,6 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private var cm: ConnectivityManager? = null
     private var netCb: ConnectivityManager.NetworkCallback? = null
     private var tel: TelephonyManager? = null
-    private var telCb: Any? = null
-    private var psl: PhoneStateListener? = null
 
     private fun dp(v: Float) = v * resources.displayMetrics.density
     private fun dpi(v: Int) = dp(v.toFloat()).toInt()
@@ -98,14 +112,14 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         cfg = Cfg(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         nav = NavBarController(this, cfg, wm)
-        homePkgs = packageManager.queryIntentActivities(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
-        ).map { it.activityInfo.packageName }.toSet()
+        refreshHomePkgs()
         registerRcv()
         registerNet()
         registerTel()
         cfg.sp.registerOnSharedPreferenceChangeListener(this)
         applyAll()
+        refreshWifi()
+        refreshIndicators()
         h.postDelayed(ticker, 1500)
     }
 
@@ -116,6 +130,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         if (p == "com.android.systemui" || p == packageName || cn.startsWith("android.widget.")) return
         if (p.contains("inputmethod") || p.contains("keyboard")) return
         curPkg = p
+        if (homePkgs.isEmpty()) refreshHomePkgs()
         updateLauncherState()
         h.removeCallbacks(sampleRun)
         h.postDelayed(sampleRun, 350)
@@ -133,6 +148,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         if (::cfg.isInitialized) runCatching { cfg.sp.unregisterOnSharedPreferenceChangeListener(this) }
         runCatching { rcv?.let { unregisterReceiver(it) } }
         runCatching { netCb?.let { cm?.unregisterNetworkCallback(it) } }
+        runCatching { vpnCb?.let { cm?.unregisterNetworkCallback(it) } }
         unregisterTel()
         sv?.let { runCatching { wm.removeView(it) } }
         if (::nav.isInitialized) nav.remove()
@@ -214,8 +230,21 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         runCatching { wm.updateViewLayout(sv, lp) }
     }
 
+    private fun refreshHomePkgs() {
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val set = HashSet<String>()
+        runCatching { packageManager.queryIntentActivities(i, PackageManager.MATCH_ALL).forEach { set.add(it.activityInfo.packageName) } }
+        runCatching { packageManager.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName?.let { set.add(it) } }
+        homePkgs = set
+    }
+
+    private fun isLauncher(p: String): Boolean {
+        if (p in homePkgs) return true
+        return p.contains("launcher", ignoreCase = true)
+    }
+
     private fun updateLauncherState() {
-        nav.setOnLauncher(curPkg in homePkgs)
+        nav.setOnLauncher(isLauncher(curPkg))
     }
 
     private fun pushAll() {
@@ -229,8 +258,10 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
             it.charging = chg
             it.powerSave = psave
             it.landscape = land
+            it.signal2 = sig2Lvl
             it.invalidate()
         }
+        pushIndicators()
     }
 
     // ------------------------------------------------------------------ warna otomatis
@@ -282,7 +313,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private val sampleRun = Runnable { sample() }
     private val ticker = object : Runnable {
         override fun run() {
-            if (screenOn) sample()
+            if (screenOn) { sample(); refreshIndicators(); refreshWifi() }
             h.postDelayed(this, 3000)
         }
     }
@@ -385,6 +416,15 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             addAction(WifiManager.RSSI_CHANGED_ACTION)
+            addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+            addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            addAction("android.location.MODE_CHANGED")
+            addAction("android.bluetooth.adapter.action.CONNECTION_STATE_CHANGED")
+            addAction("android.bluetooth.device.action.ACL_CONNECTED")
+            addAction("android.bluetooth.device.action.ACL_DISCONNECTED")
         }
         val r = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
@@ -400,7 +440,9 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
                         psave = (getSystemService(POWER_SERVICE) as PowerManager).isPowerSaveMode
                         sv?.let { it.powerSave = psave; it.invalidate() }
                     }
-                    else -> sv?.let { it.timeText = timeStr(); it.invalidate() }
+                    Intent.ACTION_TIME_TICK, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED ->
+                        sv?.let { it.timeText = timeStr() }
+                    else -> { refreshWifi(); refreshIndicators() }
                 }
             }
         }
@@ -420,8 +462,10 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         sv?.let {
             it.battery = batPct; it.charging = chg; it.powerSave = psave; it.invalidate()
         }
-        if (plugged && !lastPlugged) sv?.playCharge(batPct)
-        else if (!plugged && batPct <= 20 && lastPct > 20) sv?.playCharge(batPct)
+        if (cfg.chargeAnim) {
+            if (plugged && !lastPlugged) sv?.playCharge(batPct)
+            else if (!plugged && batPct <= 20 && lastPct > 20) sv?.playCharge(batPct)
+        }
         lastPlugged = plugged
         lastPct = batPct
     }
@@ -431,7 +475,18 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     }
 
     private fun pushNet() {
-        sv?.let { it.signal = sigLvl; it.netType = netT; it.invalidate() }
+        sv?.let { it.signal = sigLvl; it.signal2 = sig2Lvl; it.netType = netT; it.invalidate() }
+    }
+
+    private fun refreshWifi() {
+        val wmg = applicationContext.getSystemService(WifiManager::class.java) ?: return
+        @Suppress("DEPRECATION")
+        val info = runCatching { wmg.connectionInfo }.getOrNull()
+        val on = runCatching { wmg.isWifiEnabled }.getOrDefault(false)
+        val conn = on && info != null && info.supplicantState == SupplicantState.COMPLETED
+        if (conn && info != null && info.rssi > -127) wifiRssi = info.rssi
+        wifiConnected = conn || (on && cbWifi)
+        pushWifi()
     }
 
     private fun registerNet() {
@@ -440,21 +495,58 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         val req = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities) {
-                wifiConnected = true
+                cbWifi = true
                 if (Build.VERSION.SDK_INT >= 29) {
                     val s = caps.signalStrength
                     if (s != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED) wifiRssi = s
                 }
-                pushWifi()
+                refreshWifi()
             }
 
             override fun onLost(n: Network) {
-                wifiConnected = false
-                pushWifi()
+                cbWifi = false
+                refreshWifi()
             }
         }
         netCb = cb
         runCatching { c.registerNetworkCallback(req, cb, h) }
+
+        val vreq = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val vcb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(n: Network) { vpnS = true; pushIndicators() }
+            override fun onLost(n: Network) { vpnS = false; pushIndicators() }
+        }
+        vpnCb = vcb
+        runCatching { c.registerNetworkCallback(vreq, vcb, h) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun refreshIndicators() {
+        val am = getSystemService(AudioManager::class.java)
+        air = runCatching { Settings.Global.getInt(contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1 }.getOrDefault(false)
+        silentS = am != null && am.ringerMode != AudioManager.RINGER_MODE_NORMAL
+        dndS = runCatching {
+            val f = getSystemService(NotificationManager::class.java).currentInterruptionFilter
+            f != NotificationManager.INTERRUPTION_FILTER_ALL && f != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        }.getOrDefault(false)
+        locS = runCatching { getSystemService(LocationManager::class.java).isLocationEnabled }.getOrDefault(false)
+        btS = am != null && runCatching { am.isBluetoothA2dpOn || am.isBluetoothScoOn }.getOrDefault(false)
+        pushIndicators()
+    }
+
+    private fun pushIndicators() {
+        sv?.let {
+            it.airplane = air && cfg.icAirplane
+            it.silent = silentS && cfg.icSilent
+            it.dnd = dndS && cfg.icDnd
+            it.loc = locS && cfg.icLoc
+            it.bt = btS && cfg.icBt
+            it.vpn = vpnS && cfg.icVpn
+            it.invalidate()
+        }
     }
 
     private fun label(): String {
@@ -470,59 +562,73 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
 
     private fun registerTel() {
         if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return
-        val t = getSystemService(TelephonyManager::class.java) ?: return
-        tel = t
-        runCatching {
-            if (Build.VERSION.SDK_INT >= 31) {
-                val cb = TelCb()
-                telCb = cb
-                t.registerTelephonyCallback(mainExecutor, cb)
-            } else {
-                @Suppress("DEPRECATION")
-                val l = object : PhoneStateListener() {
-                    override fun onSignalStrengthsChanged(s: SignalStrength) {
-                        sigLvl = s.level; pushNet()
-                    }
-
-                    override fun onDataConnectionStateChanged(state: Int, networkType: Int) {
-                        baseType = if (state == TelephonyManager.DATA_CONNECTED) networkType else 0
-                        netT = label(); pushNet()
-                    }
-                }
-                psl = l
-                @Suppress("DEPRECATION")
-                t.listen(l, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or PhoneStateListener.LISTEN_DATA_CONNECTION_STATE)
-            }
+        val base = getSystemService(TelephonyManager::class.java) ?: return
+        val subs = runCatching {
+            getSystemService(SubscriptionManager::class.java).activeSubscriptionInfoList
+        }.getOrNull()?.sortedBy { it.simSlotIndex }.orEmpty()
+        dataSub = runCatching { SubscriptionManager.getDefaultDataSubscriptionId() }.getOrDefault(-1)
+        if (subs.isEmpty()) {
+            sigLvl = -1; sig2Lvl = -2; netT = ""
+            pushNet(); return
+        }
+        sigLvl = 0
+        sig2Lvl = if (subs.size >= 2) -1 else -2
+        subs.take(2).forEachIndexed { idx, s ->
+            val t = runCatching { base.createForSubscriptionId(s.subscriptionId) }.getOrDefault(base)
+            val isData = subs.size == 1 || s.subscriptionId == dataSub
+            runCatching { reg(t, idx, isData) }
         }
     }
 
-    private fun unregisterTel() {
-        runCatching {
-            if (Build.VERSION.SDK_INT >= 31) {
-                (telCb as? TelephonyCallback)?.let { tel?.unregisterTelephonyCallback(it) }
-            } else {
-                @Suppress("DEPRECATION")
-                psl?.let { tel?.listen(it, PhoneStateListener.LISTEN_NONE) }
+    @Suppress("DEPRECATION")
+    private fun reg(t: TelephonyManager, slot: Int, isData: Boolean) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val cb = TelCb(slot, isData)
+            t.registerTelephonyCallback(mainExecutor, cb)
+            telRegs.add(Pair(t, cb))
+        } else {
+            val l = object : PhoneStateListener() {
+                override fun onSignalStrengthsChanged(s: SignalStrength) { setSig(slot, s.level) }
+                override fun onDataConnectionStateChanged(state: Int, networkType: Int) {
+                    if (isData) { baseType = if (state == TelephonyManager.DATA_CONNECTED) networkType else 0; netT = label(); pushNet() }
+                }
             }
+            t.listen(l, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or PhoneStateListener.LISTEN_DATA_CONNECTION_STATE)
+            telRegs.add(Pair(t, l))
         }
-        telCb = null; psl = null
+    }
+
+    private fun setSig(slot: Int, level: Int) {
+        if (slot == 0) sigLvl = level else sig2Lvl = level
+        pushNet()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun unregisterTel() {
+        for ((t, cb) in telRegs) runCatching {
+            if (Build.VERSION.SDK_INT >= 31) t.unregisterTelephonyCallback(cb as TelephonyCallback)
+            else t.listen(cb as PhoneStateListener, PhoneStateListener.LISTEN_NONE)
+        }
+        telRegs.clear()
     }
 
     @TargetApi(31)
-    private inner class TelCb : TelephonyCallback(),
+    private inner class TelCb(val slot: Int, val isData: Boolean) : TelephonyCallback(),
         TelephonyCallback.SignalStrengthsListener,
         TelephonyCallback.DataConnectionStateListener,
         TelephonyCallback.DisplayInfoListener {
         override fun onSignalStrengthsChanged(signalStrength: SignalStrength) {
-            sigLvl = signalStrength.level; pushNet()
+            setSig(slot, signalStrength.level)
         }
 
         override fun onDataConnectionStateChanged(state: Int, networkType: Int) {
+            if (!isData) return
             baseType = if (state == TelephonyManager.DATA_CONNECTED) networkType else 0
             netT = label(); pushNet()
         }
 
         override fun onDisplayInfoChanged(telephonyDisplayInfo: TelephonyDisplayInfo) {
+            if (!isData) return
             overrideType = telephonyDisplayInfo.overrideNetworkType
             netT = label(); pushNet()
         }
@@ -535,10 +641,13 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
             runCatching {
                 Settings.Secure.putString(
                     contentResolver, "icon_blacklist",
-                    "clock,wifi,mobile,airplane,battery,volte,vowifi,hotspot"
+                    "volume,zen,bluetooth,wifi,mobile,airplane,battery,clock,alarm_clock,managed_profile,vpn,location,hotspot,cast,headset,nfc,rotate,sync_failing,ethernet,volte,vowifi"
                 )
                 cfg.put("stockSet", true)
             }
+            // pill gesture bawaan (One UI / beberapa ROM)
+            runCatching { Settings.Global.putInt(contentResolver, "navigation_bar_gesture_hint", 0) }
+            runCatching { Settings.Secure.putInt(contentResolver, "navigation_bar_gesture_hint", 0) }
         } else restoreStock()
     }
 
@@ -548,5 +657,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
             Settings.Secure.putString(contentResolver, "icon_blacklist", null)
             cfg.put("stockSet", false)
         }
+        runCatching { Settings.Global.putInt(contentResolver, "navigation_bar_gesture_hint", 1) }
+        runCatching { Settings.Secure.putInt(contentResolver, "navigation_bar_gesture_hint", 1) }
     }
 }

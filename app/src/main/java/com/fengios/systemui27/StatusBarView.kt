@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -18,6 +19,8 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -26,51 +29,138 @@ class Spring(private val zeta: Float = 0.62f, private val w: Float = 16f) : Time
     private val wd = w * sqrt(1f - zeta * zeta)
     override fun getInterpolation(t: Float): Float {
         if (t >= 1f) return 1f
+        if (t <= 0f) return 0f
         val e = exp(-zeta * w * t)
         return 1f - e * (cos(wd * t) + (zeta * w / wd) * sin(wd * t))
     }
 }
 
-/** Satu View untuk seluruh status bar: ringan, memakai ikon PNG dari paket user + font Inter (mirip SF Pro). */
+/** Satu View untuk seluruh status bar: ikon PNG dari paket user, jam Inter (mirip SF Pro), animasi per elemen. */
 class StatusBarView(ctx: Context) : View(ctx) {
     private val d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
 
-    // ---- data ----
-    var statusH = dp(48f)
-    var timeText = "9:41"
-    var signal = 4          // 0..4, -1 = tanpa SIM
-    var netType = ""
-    var wifi = 0            // 0 = mati, 1..3 = level
-    var battery = 100
-    var charging = false
-    var powerSave = false
-    var percentInside = true
-    var iconColor = Color.WHITE
-    var bgColor = Color.TRANSPARENT
-    var landscape = false
-
     // ---- gaya (bisa diatur user) ----
+    var animate = true
     var island = true
     var islandW = 126f
     var islandH = 37f
     var islandTop = 11f
     var timeSize = 17f
+    var showTime = true
+    var batScale = 1f
+    var showNet = true
     var iconScale = 1f
     var iconGap = 7f
     var timeDx = 0f
     var iconsDx = 0f
     var rowDy = 0f
+    var percentInside = true
+
+    // ---- data ----
+    var statusH = dp(48f)
+    var signal = 4          // 0..4, -1 = tanpa SIM
+    var signal2 = -2        // -2 = satu SIM, -1 = slot 2 kosong, 0..4 = SIM kedua
+    var netType = ""
+    var wifi = 0            // 0 = mati, 1..3 = level
+    var battery = 100
+    var charging = false
+    var powerSave = false
+    var iconColor = Color.WHITE
+    var bgColor = Color.TRANSPARENT
+    var landscape = false
+    var silent = false
+    var dnd = false
+    var loc = false
+    var airplane = false
+    var bt = false
+    var vpn = false
+
+    private var prevTime = ""
+    private var timeT = 1f
+    var timeText = "9:41"
+        set(v) {
+            if (v != field) {
+                prevTime = field
+                field = v
+                timeT = if (animate && width > 0) 0f else 1f
+                invalidate()
+            }
+        }
 
     fun applyCfg(c: Cfg) {
+        animate = c.anim
         island = c.island
         islandW = c.islandW.toFloat(); islandH = c.islandH.toFloat(); islandTop = c.islandTop.toFloat()
         timeSize = c.timeSize.toFloat()
+        showTime = c.showTime
+        batScale = c.batSize / 100f
+        showNet = c.showNet
         iconScale = c.iconScale / 100f
         iconGap = c.iconGap.toFloat()
         timeDx = c.timeDx.toFloat(); iconsDx = c.iconsDx.toFloat(); rowDy = c.rowDy.toFloat()
         percentInside = c.percentInside
         invalidate()
+    }
+
+    /** Ulang animasi masuk (status bar turun dengan pegas). */
+    fun replayEnter() {
+        enterT = 0f
+        invalidate()
+    }
+
+    // ---- animasi per elemen ----
+    private val N = 9 // 0 silent,1 dnd,2 loc,3 air,4 bt,5 vpn,6 wifi,7 net,8 signal
+    private val pres = FloatArray(N)
+    private var inited = false
+    private var lastNs = 0L
+    private var shownPct = 100f
+    private var enterT = 0f
+    private val appear = Spring(0.72f, 15f)
+    private val enterSpr = Spring(0.78f, 15f)
+
+    private fun target(i: Int): Boolean = when (i) {
+        0 -> silent
+        1 -> dnd
+        2 -> loc
+        3 -> airplane
+        4 -> bt
+        5 -> vpn
+        6 -> wifi > 0
+        7 -> showNet && netType.isNotEmpty() && wifi <= 0
+        else -> !airplane
+    }
+
+    private fun step(): Boolean {
+        val now = System.nanoTime()
+        val dt = if (lastNs == 0L) 0f else ((now - lastNs) / 1e9f).coerceAtMost(0.05f)
+        lastNs = now
+        var busy = false
+        for (i in 0 until N) {
+            val t = if (target(i)) 1f else 0f
+            if (!inited || !animate) pres[i] = t
+            else if (pres[i] < t) pres[i] = min(t, pres[i] + dt / 0.40f)
+            else if (pres[i] > t) pres[i] = max(t, pres[i] - dt / 0.28f)
+            if (pres[i] != t) busy = true
+        }
+        if (!inited || !animate) {
+            shownPct = battery.toFloat()
+            if (!animate) enterT = 1f
+        } else {
+            val diff = battery - shownPct
+            if (kotlin.math.abs(diff) < 0.2f) shownPct = battery.toFloat()
+            else { shownPct += diff * (1f - exp(-dt * 6f)); busy = true }
+            if (enterT < 1f) { enterT = min(1f, enterT + dt / 0.75f); busy = true }
+        }
+        if (timeT < 1f) { timeT = min(1f, timeT + dt / 0.26f); busy = true }
+        inited = true
+        return busy
+    }
+
+    /** bentuk kemunculan: pegas saat muncul, mulus saat hilang */
+    private fun eased(i: Int): Float {
+        val p = pres[i]
+        return if (target(i)) appear.getInterpolation(p) else p * p * (3f - 2f * p)
     }
 
     // ---- animasi island ----
@@ -127,6 +217,9 @@ class StatusBarView(ctx: Context) : View(ctx) {
     }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+    }
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER; typeface = font
         fontFeatureSettings = "case"
@@ -143,6 +236,7 @@ class StatusBarView(ctx: Context) : View(ctx) {
     private val pic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val dst = RectF()
     private val clip = Path()
+    private val moon = Path()
     private val boltVec: Drawable = resources.getDrawable(R.drawable.ic_bolt, context.theme).mutate()
 
     private val cache = HashMap<String, Bitmap>()
@@ -167,7 +261,7 @@ class StatusBarView(ctx: Context) : View(ctx) {
             }
             pic.colorFilter = lastFilter
         }
-        pic.alpha = a
+        pic.alpha = a.coerceIn(0, 255)
         c.drawBitmap(b, null, dst, pic)
     }
 
@@ -209,7 +303,7 @@ class StatusBarView(ctx: Context) : View(ctx) {
             c.save()
             c.clipPath(clip)
             p.color = fillColor
-            p.alpha = a
+            p.alpha = a.coerceIn(0, 255)
             c.drawRect(l, t, fr, b, p)
             c.restore()
         }
@@ -217,12 +311,12 @@ class StatusBarView(ctx: Context) : View(ctx) {
 
         if (inside) {
             val s = pct.coerceIn(0, 100).toString()
-            bp.textSize = 27f * sx
+            bp.textSize = 27f * sx * batScale
             val fm = bp.fontMetrics
             val ty = cy - (fm.ascent + fm.descent) / 2
             val showBolt = chg && pct < 100
-            val boltW = 12f * sx
-            val boltH = 19f * sx
+            val boltW = 12f * sx * batScale
+            val boltH = 19f * sx * batScale
             val g = 2f * sx
             val tw = bp.measureText(s)
             val contentW = tw + if (showBolt) boltW + g else 0f
@@ -230,14 +324,14 @@ class StatusBarView(ctx: Context) : View(ctx) {
             val inverse = if (lum(fillColor) > 0.5f) Color.BLACK else Color.WHITE
             fun content(col: Int) {
                 bp.color = col
-                bp.alpha = a
+                bp.alpha = a.coerceIn(0, 255)
                 var tx = sxStart
                 if (showBolt) {
                     boltVec.setBounds(
                         Math.round(sxStart), Math.round(cy - boltH / 2),
                         Math.round(sxStart + boltW), Math.round(cy + boltH / 2)
                     )
-                    boltVec.setTint(col); boltVec.alpha = a; boltVec.draw(c)
+                    boltVec.setTint(col); boltVec.alpha = a.coerceIn(0, 255); boltVec.draw(c)
                     tx += boltW + g
                 }
                 c.drawText(s, tx, ty, bp)
@@ -247,12 +341,35 @@ class StatusBarView(ctx: Context) : View(ctx) {
         }
     }
 
+    /** Gambar ikon dengan skala/alpha animasi di sekitar pusatnya. */
+    private inline fun pop(c: Canvas, i: Int, cx: Float, cy: Float, body: (Int) -> Unit) {
+        val e = eased(i)
+        val al = (255 * (pres[i] * 1.6f).coerceIn(0f, 1f)).toInt()
+        c.save()
+        c.scale(e.coerceAtLeast(0f), e.coerceAtLeast(0f), cx, cy)
+        body(al)
+        c.restore()
+    }
+
     override fun onDraw(c: Canvas) {
+        val busy = step()
         val w = width.toFloat()
+        val ent = if (animate) enterSpr.getInterpolation(enterT) else 1f
+        val layer = ent < 0.999f
+        if (layer) c.saveLayerAlpha(0f, 0f, w, height.toFloat(), (255 * ent.coerceIn(0f, 1f)).toInt())
         if (Color.alpha(bgColor) > 0) {
             p.color = bgColor
             c.drawRect(0f, 0f, w, statusH, p)
         }
+        c.save()
+        c.translate(0f, -dp(22f) * (1f - ent))
+        drawContent(c, w)
+        c.restore()
+        if (layer) c.restore()
+        if (busy) postInvalidateOnAnimation()
+    }
+
+    private fun drawContent(c: Canvas, w: Float) {
         val showIsland = island && !landscape
         val iTop = dp(islandTop)
         val iH = dp(islandH)
@@ -265,54 +382,183 @@ class StatusBarView(ctx: Context) : View(ctx) {
 
         if (showIsland) drawIsland(c, w, iTop, iH, iW, iL, iR)
 
-        // ---- jam (Inter SemiBold ~ SF Pro) ----
-        tp.color = iconColor; tp.alpha = 255
-        tp.textSize = dp(timeSize)
-        val tfm = tp.fontMetrics
-        val ty = cy - (tfm.ascent + tfm.descent) / 2
-        val tw = tp.measureText(timeText)
-        val tx = (if (landscape) dp(28f) + tw / 2 else leftEnd / 2) + dp(timeDx)
-        c.drawText(timeText, tx, ty, tp)
-
-        // ---- klaster kanan ----
         val hh = dp(15f) * iconScale
         val gap = dp(iconGap)
-        val sigW = hh * 70f / 45f
-        val wifiW = hh * 64f / 45f
-        val batW = hh * 97f / 45f
-        np.color = iconColor; np.alpha = 255
+
+        // ================= kiri: jam + senyap + fokus + lokasi =================
+        tp.textSize = dp(timeSize)
+        val tw = if (showTime) tp.measureText(if (prevTime.length > timeText.length) prevTime else timeText) else 0f
+        val bellW = hh * 1.02f
+        val moonW = hh * 0.8f
+        val locH = hh * 0.85f
+        val locW = locH * 34f / 33f
+        val lw = floatArrayOf(bellW, moonW, locW)
+        var ltotal = tw
+        for (i in 0..2) ltotal += (lw[i] + (if (showTime || ltotal > 0f) gap else 0f)) * pres[i].coerceIn(0f, 1f)
+        val lcx = (if (landscape) dp(28f) + ltotal / 2 else leftEnd / 2) + dp(timeDx)
+        var lx = lcx - ltotal / 2
+
+        if (showTime) {
+            tp.color = iconColor
+            val tfm = tp.fontMetrics
+            val ty = cy - (tfm.ascent + tfm.descent) / 2
+            val tx = lx + tw / 2
+            if (timeT < 1f) {
+                tp.alpha = (255 * (1f - timeT)).toInt()
+                c.drawText(prevTime, tx, ty - dp(5f) * timeT, tp)
+                tp.alpha = (255 * timeT).toInt()
+                c.drawText(timeText, tx, ty + dp(5f) * (1f - timeT), tp)
+                tp.alpha = 255
+            } else {
+                tp.alpha = 255
+                c.drawText(timeText, tx, ty, tp)
+            }
+            lx += tw
+        }
+        for (i in 0..2) {
+            val f = pres[i].coerceIn(0f, 1f)
+            if (f <= 0f) continue
+            val pad = if (showTime || lx > lcx - ltotal / 2 + 0.5f) gap * f else 0f
+            lx += pad
+            val cxm = lx + lw[i] * f / 2
+            val top = cy - hh / 2
+            val full = lw[i]
+            pop(c, i, cxm, cy) { al ->
+                val x0 = cxm - full / 2
+                when (i) {
+                    0 -> { // bel + garis miring (senyap)
+                        val sz = hh * 1.08f
+                        c.saveLayer(x0 - dp(3f), cy - hh, x0 + full + dp(3f), cy + hh, null)
+                        img(c, "ic_notification", cxm - sz / 2, cy - sz / 2, sz, sz, iconColor, al)
+                        sp.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+                        sp.strokeWidth = dp(3.6f) * iconScale
+                        c.drawLine(x0 + full * 0.06f, top + hh * 0.04f, x0 + full * 0.94f, top + hh * 0.96f, sp)
+                        sp.xfermode = null
+                        sp.color = iconColor; sp.alpha = al
+                        sp.strokeWidth = dp(1.7f) * iconScale
+                        c.drawLine(x0 + full * 0.06f, top + hh * 0.04f, x0 + full * 0.94f, top + hh * 0.96f, sp)
+                        c.restore()
+                    }
+                    1 -> { // bulan (Fokus / Jangan Ganggu)
+                        val r = full / 2
+                        moon.reset()
+                        moon.addCircle(cxm, cy, r, Path.Direction.CW)
+                        val cut = Path()
+                        cut.addCircle(cxm + r * 0.55f, cy - r * 0.45f, r * 0.82f, Path.Direction.CW)
+                        moon.op(cut, Path.Op.DIFFERENCE)
+                        p.color = iconColor; p.alpha = al
+                        c.drawPath(moon, p)
+                    }
+                    else -> img(c, "ic_location", x0, cy - locH / 2, locW, locH, iconColor, al)
+                }
+            }
+            lx += lw[i] * f
+        }
+
+        // ================= kanan: bluetooth, VPN, sinyal/pesawat, wifi/jaringan, baterai =================
         np.textSize = hh * 0.82f
         val nfm = np.fontMetrics
         val ny = cy - (nfm.ascent + nfm.descent) / 2
-        val netW = if (wifi > 0) wifiW else if (netType.isNotEmpty()) np.measureText(netType) else 0f
+        val btH = hh * 0.95f
+        val btW = btH * 22f / 35f
+        val airH = hh * 0.85f
+        val airW = airH * 45f / 38f
+        val vpnTxtW = np.measureText("VPN") * 0.82f
+        val vpnW = vpnTxtW + dp(8f)
+        val sigW = hh * 70f / 45f
+        val wifiW = hh * 64f / 45f
+        val batW = hh * 97f / 45f
+        val netW = if (netType.isNotEmpty()) np.measureText(netType) else 0f
         val pctOut = if (!percentInside) "$battery%" else ""
         val pctW = if (pctOut.isNotEmpty()) np.measureText(pctOut) + dp(2f) else 0f
-        val total = sigW + gap + (if (netW > 0) netW + gap else 0f) + pctW + batW
+
+        fun cl(i: Int) = pres[i].coerceIn(0f, 1f)
+        var total = batW + pctW
+        total += (btW + gap) * cl(4)
+        total += (vpnW + gap) * cl(5)
+        total += (sigW + gap) * cl(8)
+        total += (airW + gap) * cl(3)
+        total += (wifiW + gap) * cl(6)
+        total += (netW + gap) * cl(7)
         val cx = (if (landscape) w - dp(28f) - total / 2 else (rightStart + w) / 2) + dp(iconsDx)
         var x = cx - total / 2
+
+        // bluetooth
+        if (cl(4) > 0f) {
+            val cxm = x + btW * cl(4) / 2
+            pop(c, 4, cxm, cy) { al -> img(c, "ic_bluetooth", cxm - btW / 2, cy - btH / 2, btW, btH, iconColor, al) }
+            x += (btW + gap) * cl(4)
+        }
+        // VPN
+        if (cl(5) > 0f) {
+            val cxm = x + vpnW * cl(5) / 2
+            pop(c, 5, cxm, cy) { al ->
+                val ph = hh * 0.74f
+                p.color = iconColor; p.alpha = al
+                c.drawRoundRect(cxm - vpnW / 2, cy - ph / 2, cxm + vpnW / 2, cy + ph / 2, ph * 0.3f, ph * 0.3f, p)
+                np.color = if (lum(iconColor) > 0.5f) Color.BLACK else Color.WHITE
+                np.alpha = al
+                np.textAlign = Paint.Align.CENTER
+                np.textSize = hh * 0.82f * 0.82f
+                val f2 = np.fontMetrics
+                c.drawText("VPN", cxm, cy - (f2.ascent + f2.descent) / 2, np)
+                np.textAlign = Paint.Align.LEFT
+                np.textSize = hh * 0.82f
+            }
+            x += (vpnW + gap) * cl(5)
+        }
+        // sinyal (1 atau 2 SIM) / tanpa SIM
         val top = cy - hh / 2
-
-        if (signal < 0) img(c, "ic_wave_nosim", x, top, sigW, hh, iconColor)
-        else {
-            img(c, "ic_wave_4", x, top, sigW, hh, iconColor, 90)
-            if (signal in 1..4) img(c, "ic_wave_$signal", x, top, sigW, hh, iconColor)
+        if (cl(8) > 0f) {
+            val cxm = x + sigW * cl(8) / 2
+            pop(c, 8, cxm, cy) { al ->
+                val sx0 = cxm - sigW / 2
+                if (signal2 > -2) {
+                    img(c, "ic_dual_wave_background_white", sx0, top, sigW, hh, iconColor, al)
+                    if (signal >= 0) img(c, "ic_wave_1_${signal.coerceIn(0, 4)}", sx0, top, sigW, hh, iconColor, al)
+                    if (signal2 >= 0) img(c, "ic_wave_2_${signal2.coerceIn(0, 4)}", sx0, top, sigW, hh, iconColor, al)
+                } else if (signal < 0) {
+                    img(c, "ic_wave_nosim", sx0, top, sigW, hh, iconColor, al)
+                } else {
+                    img(c, "ic_wave_4", sx0, top, sigW, hh, iconColor, min(al, 90))
+                    if (signal in 1..4) img(c, "ic_wave_$signal", sx0, top, sigW, hh, iconColor, al)
+                }
+            }
+            x += (sigW + gap) * cl(8)
         }
-        x += sigW + gap
-
-        if (wifi > 0) {
-            img(c, "ic_wifi_3", x, top, wifiW, hh, iconColor, 90)
-            img(c, "ic_wifi_${wifi.coerceIn(1, 3)}", x, top, wifiW, hh, iconColor)
-            x += wifiW + gap
-        } else if (netType.isNotEmpty()) {
-            c.drawText(netType, x, ny, np)
-            x += netW + gap
+        // pesawat
+        if (cl(3) > 0f) {
+            val cxm = x + airW * cl(3) / 2
+            pop(c, 3, cxm, cy) { al -> img(c, "ic_setting_airplane", cxm - airW / 2, cy - airH / 2, airW, airH, iconColor, al) }
+            x += (airW + gap) * cl(3)
         }
-
+        // wifi
+        if (cl(6) > 0f) {
+            val cxm = x + wifiW * cl(6) / 2
+            pop(c, 6, cxm, cy) { al ->
+                val wx = cxm - wifiW / 2
+                img(c, "ic_wifi_3", wx, top, wifiW, hh, iconColor, min(al, 90))
+                img(c, "ic_wifi_${wifi.coerceIn(1, 3)}", wx, top, wifiW, hh, iconColor, al)
+            }
+            x += (wifiW + gap) * cl(6)
+        }
+        // jenis jaringan (5G / LTE)
+        if (cl(7) > 0f) {
+            val cxm = x + netW * cl(7) / 2
+            pop(c, 7, cxm, cy) { al ->
+                np.color = iconColor; np.alpha = al
+                np.textAlign = Paint.Align.CENTER
+                c.drawText(netType, cxm, ny, np)
+                np.textAlign = Paint.Align.LEFT
+            }
+            x += (netW + gap) * cl(7)
+        }
         if (pctOut.isNotEmpty()) {
+            np.color = iconColor; np.alpha = 255
             c.drawText(pctOut, x, ny, np)
             x += pctW
         }
-        drawBattery(c, x, cy, hh, battery, charging, powerSave, iconColor, percentInside)
+        drawBattery(c, x, cy, hh, battery, charging, powerSave, iconColor, percentInside, frac = shownPct.coerceIn(0f, 100f) / 100f)
     }
 
     private fun drawIsland(c: Canvas, w: Float, iTop: Float, iH: Float, iW: Float, iL: Float, iR: Float) {
@@ -322,7 +568,7 @@ class StatusBarView(ctx: Context) : View(ctx) {
         val ch = iH + dp(1.5f) * e
         val l = (w - cw) / 2
         val t = iTop - dp(0.75f) * e
-        p.color = Color.BLACK
+        p.color = Color.BLACK; p.alpha = 255
         c.drawRoundRect(l, t, l + cw, t + ch, ch / 2, ch / 2, p)
         val a = ((e - 0.45f) / 0.55f).coerceIn(0f, 1f)
         if (a <= 0f) return
@@ -330,7 +576,6 @@ class StatusBarView(ctx: Context) : View(ctx) {
         val sc = 0.78f + 0.22f * a
         val cy = t + ch / 2
 
-        // kiri: persen
         val lcx = (l + iL) / 2
         tp.textSize = dp(timeSize) * 0.86f
         tp.color = Color.WHITE; tp.alpha = al
@@ -338,8 +583,8 @@ class StatusBarView(ctx: Context) : View(ctx) {
         c.save(); c.scale(sc, sc, lcx, cy)
         c.drawText("$islandPct%", lcx, cy - (fm.ascent + fm.descent) / 2, tp)
         c.restore()
+        tp.alpha = 255
 
-        // kanan: baterai hijau (>20%) / merah (<=20%) + petir
         val bh = dp(15f)
         val bw = bh * 97f / 45f
         val rcx = (iR + l + cw) / 2

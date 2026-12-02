@@ -34,14 +34,20 @@ class MainActivity : Activity() {
     private var setupStatus: TextView? = null
     private var accRight: LinearLayout? = null
     private var permRight: LinearLayout? = null
+    private var advRight: LinearLayout? = null
     private var profileSub: TextView? = null
     private var pvStatus: StatusBarView? = null
     private var pvHome: HomeBarView? = null
+    private var pvMode = 0
     private var inSetupStep = -1
+    private val stack = ArrayList<View>()
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> refreshPreview() }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private val blue get() = Color.parseColor("#0A84FF")
+    private fun c(hex: String) = Color.parseColor(hex)
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -74,6 +80,11 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (stack.size > 1) pop() else super.onBackPressed()
+    }
+
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
         super.onRequestPermissionsResult(code, perms, res)
         if (res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED) {
@@ -89,15 +100,17 @@ class MainActivity : Activity() {
     }
 
     private fun permOn() = checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+    private fun advOn() = checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
 
     private fun refreshState() {
         val on = accOn()
         setupStatus?.let {
             it.text = if (on) "Layanan aktif" else "Layanan belum aktif"
-            it.setTextColor(if (on) pal.green else Color.parseColor("#FF9F0A"))
+            it.setTextColor(if (on) pal.green else c("#FF9F0A"))
         }
         (accRight?.getChildAt(0) as? TextView)?.text = if (on) "Aktif" else "Mati"
         (permRight?.getChildAt(0) as? TextView)?.text = if (permOn()) "Diizinkan" else "Belum"
+        (advRight?.getChildAt(0) as? TextView)?.text = if (advOn()) "Diizinkan" else "Belum"
         profileSub?.text = if (on) "Layanan aktif" else "Layanan belum aktif"
     }
 
@@ -139,7 +152,6 @@ class MainActivity : Activity() {
             setBackgroundColor(pal.bg)
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        // bar atas: tombol kembali
         val top = FrameLayout(this)
         if (i > 0) top.addView(kit.tv("‹  Kembali", 17f, pal.blue).apply {
             setPadding(dp(20), dp(14), dp(20), dp(14))
@@ -162,9 +174,9 @@ class MainActivity : Activity() {
 
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), 0, dp(24), dp(28)) }
         page.addView(bottom, LinearLayout.LayoutParams(-1, -2))
-        fun primary(t: String, c: () -> Unit) = bottom.addView(capsule(t, true, c), LinearLayout.LayoutParams(-1, dp(56)))
-        fun secondary(t: String, c: () -> Unit) =
-            bottom.addView(capsule(t, false, c), LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(6) })
+        fun primary(t: String, cb: () -> Unit) = bottom.addView(capsule(t, true, cb), LinearLayout.LayoutParams(-1, dp(56)))
+        fun secondary(t: String, cb: () -> Unit) =
+            bottom.addView(capsule(t, false, cb), LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(6) })
 
         when (i) {
             0 -> {
@@ -189,7 +201,7 @@ class MainActivity : Activity() {
                 primary("Lanjutkan") { showSetup(1, true) }
             }
             1 -> {
-                hero(4, Color.parseColor("#34C759"))
+                hero(4, c("#34C759"))
                 mid.addView(bigTitle("Aktifkan Layanan"))
                 mid.addView(body("Status bar dan home indicator iOS berjalan lewat layanan Aksesibilitas.").apply { setPadding(0, dp(12), 0, 0) })
                 setupStatus = kit.tv("", 15f, pal.sec).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, 0) }
@@ -203,14 +215,14 @@ class MainActivity : Activity() {
                 refreshState()
             }
             2 -> {
-                hero(6, Color.parseColor("#5856D6"))
+                hero(6, c("#5856D6"))
                 mid.addView(bigTitle("Izin Sinyal"))
-                mid.addView(body("Dibutuhkan untuk menampilkan kekuatan sinyal dan jenis jaringan (5G/LTE) secara real-time.").apply { setPadding(0, dp(12), 0, 0) })
+                mid.addView(body("Dibutuhkan untuk menampilkan kekuatan sinyal, dual SIM dan jenis jaringan (5G/LTE) secara real-time.").apply { setPadding(0, dp(12), 0, 0) })
                 primary("Izinkan") { requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), 1) }
                 secondary("Lewati") { showSetup(3, true) }
             }
             else -> {
-                hero(5, Color.parseColor("#FFCC00"))
+                hero(5, c("#FFCC00"))
                 mid.addView(bigTitle("Semua Siap"))
                 mid.addView(body("Atur ukuran jam, ikon, jarak, Dynamic Island dan home indicator kapan saja di Pengaturan.").apply { setPadding(0, dp(12), 0, 0) })
                 primary("Mulai") {
@@ -232,52 +244,134 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================================================================== SETTINGS (ala Pengaturan iOS)
+    // ==================================================================== NAVIGASI HALAMAN
+
+    private fun push(v: View) {
+        val prev = stack.lastOrNull()
+        root.addView(v, FrameLayout.LayoutParams(-1, -1))
+        stack.add(v)
+        if (prev != null) {
+            val w = root.width.toFloat().coerceAtLeast(1f)
+            v.translationX = w
+            v.animate().translationX(0f).setDuration(380).setInterpolator(DecelerateInterpolator(2.2f)).start()
+            prev.animate().translationX(-w * 0.28f).alpha(0.55f).setDuration(380)
+                .setInterpolator(DecelerateInterpolator(2.2f)).withEndAction { prev.visibility = View.GONE }.start()
+        }
+    }
+
+    private fun pop() {
+        if (stack.size <= 1) return
+        val top = stack.removeAt(stack.size - 1)
+        val prev = stack.last()
+        val w = root.width.toFloat().coerceAtLeast(1f)
+        prev.visibility = View.VISIBLE
+        prev.translationX = -w * 0.28f
+        prev.alpha = 0.55f
+        prev.animate().translationX(0f).alpha(1f).setDuration(340).setInterpolator(DecelerateInterpolator(2.2f)).start()
+        top.animate().translationX(w).setDuration(340).setInterpolator(DecelerateInterpolator(2.2f))
+            .withEndAction {
+                root.removeView(top)
+                if (stack.size == 1) rebuildMain()
+            }.start()
+    }
+
+    private fun rebuildMain() {
+        val old = stack[0]
+        val idx = root.indexOfChild(old)
+        val nv = mainPage()
+        root.removeView(old)
+        root.addView(nv, idx, FrameLayout.LayoutParams(-1, -1))
+        stack[0] = nv
+        refreshState()
+    }
+
+    /** Kerangka halaman: judul besar, top bar kecil yang muncul saat scroll, tombol kembali. */
+    private fun page(title: String, parent: String?, fill: (LinearLayout) -> Unit): FrameLayout {
+        val frame = FrameLayout(this).apply { setBackgroundColor(pal.bg) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(44), 0, dp(56)) }
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(col) }
+        frame.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+
+        val bar = FrameLayout(this)
+        val small = kit.tv(title, 17f, pal.label, true).apply { alpha = 0f; gravity = Gravity.CENTER }
+        bar.addView(small, FrameLayout.LayoutParams(-2, -1).apply { gravity = Gravity.CENTER })
+        val hair = View(this).apply { setBackgroundColor(pal.sep); alpha = 0f }
+        bar.addView(hair, FrameLayout.LayoutParams(-1, 1).apply { gravity = Gravity.BOTTOM })
+        if (parent != null) {
+            bar.addView(kit.tv("‹  $parent", 17f, pal.blue).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), 0, dp(24), 0)
+                setOnClickListener { pop() }
+            }, FrameLayout.LayoutParams(-2, -1).apply { gravity = Gravity.START })
+        }
+        frame.addView(bar, FrameLayout.LayoutParams(-1, dp(44)))
+        scroll.setOnScrollChangeListener { _, _, y, _, _ ->
+            val f = ((y - dp(34)) / dp(24).toFloat()).coerceIn(0f, 1f)
+            small.alpha = f; hair.alpha = f
+            bar.setBackgroundColor(Color.argb((235 * f).toInt(), Color.red(pal.bg), Color.green(pal.bg), Color.blue(pal.bg)))
+        }
+        col.addView(kit.tv(title, 34f, pal.label).apply {
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setPadding(dp(32), dp(6), dp(16), dp(10))
+        })
+        fill(col)
+        return frame
+    }
+
+    // ==================================================================== PRATINJAU
+
+    private fun applyPreviewState(sv: StatusBarView) {
+        sv.applyCfg(cfg)
+        sv.battery = 87; sv.signal = 4; sv.timeText = "9:41"; sv.iconColor = Color.WHITE
+        if (pvMode == 1) {
+            sv.wifi = 0; sv.netType = "5G"
+            sv.silent = cfg.icSilent; sv.dnd = cfg.icDnd; sv.bt = cfg.icBt; sv.vpn = cfg.icVpn; sv.loc = cfg.icLoc
+        } else {
+            sv.wifi = 3; sv.netType = ""
+            sv.silent = false; sv.dnd = false; sv.bt = false; sv.vpn = false; sv.loc = false
+        }
+        sv.airplane = false
+    }
 
     private fun refreshPreview() {
-        val c = Cfg(this)
-        pvStatus?.applyCfg(c)
+        pvStatus?.let { applyPreviewState(it) }
         pvHome?.let {
-            it.thick = c.lineThick.toFloat(); it.lineW = c.lineW.toFloat()
+            it.thick = cfg.lineThick.toFloat(); it.lineW = cfg.lineW.toFloat()
             (it.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                lp.width = dp(c.lineW + 44); it.layoutParams = lp
+                lp.width = dp(cfg.lineW + 44); it.layoutParams = lp
             }
         }
     }
 
-    private fun showSettings() {
-        stopGreet()
-        inSetupStep = -1
-        root.removeAllViews()
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(44), 0, dp(48)) }
-        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(col) }
-        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
-
-        // top bar kecil yang muncul saat scroll
-        val bar = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
-        val smallTitle = kit.tv("System UI", 17f, pal.label, true).apply { alpha = 0f; gravity = Gravity.CENTER }
-        bar.addView(smallTitle, FrameLayout.LayoutParams(-1, -1).apply { gravity = Gravity.CENTER })
-        val hair = View(this).apply { setBackgroundColor(pal.sep); alpha = 0f }
-        bar.addView(hair, FrameLayout.LayoutParams(-1, 1).apply { gravity = Gravity.BOTTOM })
-        root.addView(bar, FrameLayout.LayoutParams(-1, dp(44)))
-        scroll.setOnScrollChangeListener { _, _, y, _, _ ->
-            val f = ((y - dp(34)) / dp(24).toFloat()).coerceIn(0f, 1f)
-            smallTitle.alpha = f; hair.alpha = f
-            bar.setBackgroundColor(Color.argb((235 * f).toInt(), Color.red(pal.bg), Color.green(pal.bg), Color.blue(pal.bg)))
+    /** mode 0 = status bar + home indicator, 1 = status bar dengan semua ikon aktif */
+    private fun previewFrame(col: LinearLayout, mode: Int) {
+        pvMode = mode
+        val frame = FrameLayout(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(c("#13307A"), c("#2C7FD8"), c("#6CCBC0"))
+            ).apply { cornerRadius = dp(26).toFloat() }
+            clipToOutline = true
+            outlineProvider = ViewOutlineProvider.BACKGROUND
         }
+        val sv = StatusBarView(this).apply { statusH = dp(58).toFloat() }
+        applyPreviewState(sv)
+        frame.addView(sv, FrameLayout.LayoutParams(-1, dp(62)))
+        val hb = HomeBarView(this).apply { thick = cfg.lineThick.toFloat(); lineW = cfg.lineW.toFloat(); lineColor = Color.WHITE }
+        frame.addView(hb, FrameLayout.LayoutParams(dp(cfg.lineW + 44), dp(30)).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL })
+        pvStatus = sv; pvHome = hb
+        col.addView(frame, LinearLayout.LayoutParams(-1, dp(170)).apply { setMargins(dp(16), 0, dp(16), dp(4)) })
+    }
 
-        col.addView(kit.tv("System UI", 34f, pal.label).apply {
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setPadding(dp(32), dp(6), dp(16), dp(10))
-        })
+    // ==================================================================== HALAMAN UTAMA
 
-        // ---- profil ----
+    private fun onOff(b: Boolean) = if (b) "Aktif" else "Mati"
+
+    private fun mainPage(): View = page("System UI", null) { col ->
         val g0 = kit.group(col)
         val prof = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)) }
-        prof.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_launcher)
-            outlineProvider = ViewOutlineProvider.BACKGROUND
-        }, LinearLayout.LayoutParams(dp(60), dp(60)).apply { rightMargin = dp(16) })
+        prof.addView(ImageView(this).apply { setImageResource(R.drawable.ic_launcher) },
+            LinearLayout.LayoutParams(dp(60), dp(60)).apply { rightMargin = dp(16) })
         val pc = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         pc.addView(kit.tv("iOS 27 System UI", 20f, pal.label, true))
         profileSub = kit.tv("", 14f, pal.sec).apply { setPadding(0, dp(4), 0, 0) }
@@ -285,90 +379,168 @@ class MainActivity : Activity() {
         prof.addView(pc, LinearLayout.LayoutParams(0, -2, 1f))
         g0.addView(prof)
 
-        // ---- pratinjau ----
         kit.header(col, "Pratinjau")
-        val frame = FrameLayout(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.parseColor("#14307A"), Color.parseColor("#2F8DE8"), Color.parseColor("#7FD6C8"))).apply { cornerRadius = dp(26).toFloat() }
-            clipToOutline = true
-            outlineProvider = ViewOutlineProvider.BACKGROUND
-        }
-        val sv = StatusBarView(this).apply {
-            statusH = dp(58).toFloat()
-            battery = 87; signal = 4; wifi = 3; timeText = "9:41"
-            iconColor = Color.WHITE; applyCfg(cfg)
-        }
-        frame.addView(sv, FrameLayout.LayoutParams(-1, dp(62)))
-        val hb = HomeBarView(this).apply { thick = cfg.lineThick.toFloat(); lineW = cfg.lineW.toFloat(); lineColor = Color.WHITE }
-        frame.addView(hb, FrameLayout.LayoutParams(dp(cfg.lineW + 44), dp(30)).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL })
-        pvStatus = sv; pvHome = hb
-        col.addView(frame, LinearLayout.LayoutParams(-1, dp(190)).apply { setMargins(dp(16), 0, dp(16), 0) })
+        previewFrame(col, 0)
 
-        val gp = kit.group(col)
-        (gp.layoutParams as LinearLayout.LayoutParams).topMargin = dp(14)
-        kit.row(gp, 5, Color.parseColor("#FFCC00"), "Putar animasi pengisian daya", null, {
-            sv.playCharge(87)
-            cfg.sp.edit().putLong("testTick", System.currentTimeMillis()).apply()
-        }, pal.blue)
-
-        // ---- layanan ----
         kit.header(col, "Layanan")
         val g1 = kit.group(col)
-        accRight = kit.valueChevron("")
-        kit.row(g1, 4, Color.parseColor("#34C759"), "Layanan Aksesibilitas", accRight, {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        })
-        permRight = kit.valueChevron("")
-        kit.row(g1, 6, Color.parseColor("#5856D6"), "Izin Status Telepon", permRight, {
-            requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), 1)
-        })
-        kit.footer(col, "Izin telepon dipakai untuk sinyal dan jenis jaringan (5G/LTE).")
+        kit.row(g1, 4, c("#34C759"), "Layanan & Izin", kit.valueChevron(""), { push(pageService()) })
 
-        // ---- status bar ----
         kit.header(col, "Status Bar")
         val g2 = kit.group(col)
-        kit.switchRow(g2, 0, Color.parseColor("#0A84FF"), "Status bar iOS", cfg.status) { cfg.put("status", it) }
-        kit.switchRow(g2, 7, Color.parseColor("#8E8E93"), "Persentase di dalam baterai", cfg.percentInside) { cfg.put("pctIn", it) }
-        kit.switchRow(g2, 7, Color.parseColor("#8E8E93"), "Sembunyikan saat landscape", cfg.hideLandscape) { cfg.put("hideLand", it) }
-        kit.segRow(g2, "Latar", listOf("Transparan", "Otomatis", "Glass"), cfg.bgMode) { cfg.put("bgMode", it) }
-        kit.segRow(g2, "Warna ikon", listOf("Otomatis", "Putih", "Hitam"), cfg.iconMode) { cfg.put("iconMode", it) }
-        kit.footer(col, "Mode “Otomatis” menutup ikon status bar bawaan Android dengan warna latar aplikasi.")
+        kit.row(g2, 0, c("#0A84FF"), "Tampilan", kit.valueChevron(onOff(cfg.status)), { push(pageStatus()) })
+        kit.row(g2, 6, c("#FF3B30"), "Ikon Status", kit.valueChevron(""), { push(pageIcons()) })
+        kit.row(g2, 3, c("#FF9500"), "Ukuran & Jarak", kit.valueChevron(""), { push(pageSize()) })
+        kit.row(g2, 1, c("#3A3A3C"), "Dynamic Island", kit.valueChevron(onOff(cfg.island)), { push(pageIsland()) })
+        kit.row(g2, 5, c("#AF52DE"), "Animasi", kit.valueChevron(onOff(cfg.anim)), { push(pageAnim()) })
 
-        kit.header(col, "Ukuran & Jarak")
+        kit.header(col, "Navigation Bar")
         val g3 = kit.group(col)
-        kit.sliderRow(g3, "Ukuran jam", 12, 26, cfg.timeSize, " pt") { cfg.put("timeSize", it) }
-        kit.sliderRow(g3, "Ukuran ikon", 60, 160, cfg.iconScale, "%") { cfg.put("iconScale", it) }
-        kit.sliderRow(g3, "Jarak antar ikon", 0, 24, cfg.iconGap, "") { cfg.put("iconGap", it) }
-        kit.sliderRow(g3, "Geser jam (kiri/kanan)", -40, 60, cfg.timeDx, "") { cfg.put("timeDx", it) }
-        kit.sliderRow(g3, "Geser ikon (kiri/kanan)", -60, 40, cfg.iconsDx, "") { cfg.put("iconsDx", it) }
-        kit.sliderRow(g3, "Posisi vertikal", -12, 12, cfg.rowDy, "") { cfg.put("rowDy", it) }
+        kit.row(g3, 2, c("#8E8E93"), "Home Indicator", kit.valueChevron(onOff(cfg.nav)), { push(pageHome()) })
 
-        kit.header(col, "Dynamic Island")
+        kit.header(col, "Lainnya")
         val g4 = kit.group(col)
-        kit.switchRow(g4, 1, Color.parseColor("#3A3A3C"), "Dynamic Island", cfg.island) { cfg.put("island", it) }
-        kit.sliderRow(g4, "Lebar", 80, 200, cfg.islandW, "") { cfg.put("islandW", it) }
-        kit.sliderRow(g4, "Tinggi", 24, 50, cfg.islandH, "") { cfg.put("islandH", it) }
-        kit.sliderRow(g4, "Jarak dari atas", 0, 30, cfg.islandTop, "") { cfg.put("islandTop", it) }
+        kit.row(g4, 7, c("#8E8E93"), "Lanjutan", kit.valueChevron(""), { push(pageAdvanced()) })
+        refreshState()
+    }
 
-        kit.header(col, "Home Indicator")
-        val g5 = kit.group(col)
-        kit.switchRow(g5, 2, Color.parseColor("#8E8E93"), "Home indicator", cfg.nav) { cfg.put("nav", it) }
-        kit.segRow(g5, "Gesture", listOf("Otomatis", "Sendiri", "Tampilan"), cfg.ownGesture) { cfg.put("ownGesture", it) }
-        kit.sliderRow(g5, "Ketebalan garis", 3, 9, cfg.lineThick, "") { cfg.put("lineThick", it) }
-        kit.sliderRow(g5, "Panjang garis", 90, 180, cfg.lineW, "") { cfg.put("lineW", it) }
-        kit.switchRow(g5, 2, Color.parseColor("#8E8E93"), "Sembunyikan di layar utama", cfg.hideOnLauncher) { cfg.put("hideLauncher", it) }
-        kit.switchRow(g5, 2, Color.parseColor("#8E8E93"), "Tutup pill bawaan Android", cfg.navCover) { cfg.put("navCover", it) }
-        kit.footer(col, "Otomatis: gesture sendiri hanya dipakai bila Android memakai 3 tombol. Pada gesture Android, area sentuh tidak diambil sama sekali. Jendela garis hanya seukuran garis, jadi ikon panah dan keyboard di bar bawah tetap berfungsi.")
+    private fun showSettings() {
+        stopGreet()
+        inSetupStep = -1
+        root.removeAllViews()
+        stack.clear()
+        push(mainPage())
+    }
 
-        kit.header(col, "Lanjutan")
-        val g6 = kit.group(col)
-        kit.switchRow(g6, 7, Color.parseColor("#8E8E93"), "Sembunyikan ikon status bar bawaan", cfg.hideStock) { cfg.put("hideStock", it) }
-        kit.row(g6, -1, 0, "Ulangi Setup", kit.valueChevron(""), {
+    // ==================================================================== KATEGORI
+
+    private fun pageService(): View = page("Layanan & Izin", "System UI") { col ->
+        val g1 = kit.group(col)
+        accRight = kit.valueChevron("")
+        kit.row(g1, 4, c("#34C759"), "Layanan Aksesibilitas", accRight, { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+        permRight = kit.valueChevron("")
+        kit.row(g1, 6, c("#5856D6"), "Izin Status Telepon", permRight, {
+            requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), 1)
+        })
+        kit.footer(col, "Layanan Aksesibilitas menampilkan status bar dan home indicator di atas aplikasi lain. Izin telepon dipakai untuk sinyal, dual SIM dan jenis jaringan (5G/LTE).")
+        kit.header(col, "Izin lanjutan")
+        val g2 = kit.group(col)
+        advRight = kit.valueChevron("")
+        kit.row(g2, 7, c("#8E8E93"), "Setelan Sistem (adb)", advRight, null)
+        kit.footer(col, "Opsional, hanya untuk menyembunyikan ikon status bar bawaan dan pill gesture bawaan. Sekali lewat adb/Termux:\npm grant $packageName android.permission.WRITE_SECURE_SETTINGS")
+            .setTextIsSelectable(true)
+        kit.header(col, "Setup")
+        val g3 = kit.group(col)
+        kit.row(g3, -1, 0, "Ulangi Setup", kit.valueChevron(""), {
             cfg.put("setupDone", false)
-            root.removeAllViews()
+            root.removeAllViews(); stack.clear()
             showSetup(0, true)
         })
-        kit.footer(col, "Opsional (sekali lewat adb/Termux):\npm grant $packageName android.permission.WRITE_SECURE_SETTINGS").setTextIsSelectable(true)
-
         refreshState()
+    }
+
+    private fun pageStatus(): View = page("Tampilan", "System UI") { col ->
+        previewFrame(col, 0)
+        kit.header(col, "Status bar")
+        val g = kit.group(col)
+        kit.switchRow(g, 0, c("#0A84FF"), "Status bar iOS", cfg.status) { cfg.put("status", it) }
+        kit.switchRow(g, 7, c("#8E8E93"), "Angka di dalam baterai", cfg.percentInside) { cfg.put("pctIn", it) }
+        kit.switchRow(g, 7, c("#8E8E93"), "Sembunyikan saat landscape", cfg.hideLandscape) { cfg.put("hideLand", it) }
+        kit.footer(col, "Mengganti status bar Android dengan status bar iOS: jam, sinyal, Wi-Fi dan baterai.")
+        kit.header(col, "Warna")
+        val g2 = kit.group(col)
+        kit.segRow(g2, "Latar", listOf("Transparan", "Otomatis", "Glass"), cfg.bgMode) { cfg.put("bgMode", it) }
+        kit.segRow(g2, "Warna ikon", listOf("Otomatis", "Putih", "Hitam"), cfg.iconMode) { cfg.put("iconMode", it) }
+        kit.footer(col, "Otomatis: latar mengikuti warna aplikasi dan menutup ikon status bar bawaan Android. Warna ikon otomatis terang/gelap mengikuti latar.")
+    }
+
+    private fun pageIcons(): View = page("Ikon Status", "System UI") { col ->
+        previewFrame(col, 1)
+        kit.header(col, "Jaringan")
+        val g0 = kit.group(col)
+        kit.switchRow(g0, 6, c("#34C759"), "Jenis jaringan (5G/LTE)", cfg.showNet) { cfg.put("showNet", it) }
+        kit.footer(col, "Sinyal, dual SIM, Wi-Fi dan baterai selalu tampil. Teks 5G/LTE tampil saat Wi-Fi tidak tersambung.")
+        kit.header(col, "Muncul saat aktif")
+        val g = kit.group(col)
+        kit.switchRow(g, 8, c("#FF9500"), "Mode pesawat", cfg.icAirplane) { cfg.put("icAirplane", it) }
+        kit.switchRow(g, 15, c("#FF3B30"), "Senyap", cfg.icSilent) { cfg.put("icSilent", it) }
+        kit.switchRow(g, 10, c("#5856D6"), "Fokus / Jangan Ganggu", cfg.icDnd) { cfg.put("icDnd", it) }
+        kit.switchRow(g, 11, c("#0A84FF"), "Bluetooth (audio)", cfg.icBt) { cfg.put("icBt", it) }
+        kit.switchRow(g, 12, c("#007AFF"), "Lokasi", cfg.icLoc) { cfg.put("icLoc", it) }
+        kit.switchRow(g, 13, c("#3A3A3C"), "VPN", cfg.icVpn) { cfg.put("icVpn", it) }
+        kit.footer(col, "Ikon-ikon ini hanya muncul ketika fiturnya menyala di HP. Pratinjau menampilkan semuanya sekaligus.")
+    }
+
+    private fun pageSize(): View = page("Ukuran & Jarak", "System UI") { col ->
+        previewFrame(col, 1)
+        kit.header(col, "Jam")
+        val g1 = kit.group(col)
+        kit.switchRow(g1, 7, c("#8E8E93"), "Tampilkan jam", cfg.showTime) { cfg.put("showTime", it) }
+        kit.sliderRow(g1, "Ukuran jam", 12, 26, cfg.timeSize, " pt") { cfg.put("timeSize", it) }
+        kit.sliderRow(g1, "Geser kiri / kanan", -40, 60, cfg.timeDx, "") { cfg.put("timeDx", it) }
+        kit.header(col, "Ikon")
+        val g2 = kit.group(col)
+        kit.sliderRow(g2, "Ukuran ikon", 60, 160, cfg.iconScale, "%") { cfg.put("iconScale", it) }
+        kit.sliderRow(g2, "Jarak antar ikon", 0, 24, cfg.iconGap, "") { cfg.put("iconGap", it) }
+        kit.sliderRow(g2, "Geser kiri / kanan", -60, 40, cfg.iconsDx, "") { cfg.put("iconsDx", it) }
+        kit.header(col, "Baterai")
+        val g3 = kit.group(col)
+        kit.sliderRow(g3, "Ukuran angka di baterai", 60, 140, cfg.batSize, "%") { cfg.put("batSize", it) }
+        kit.header(col, "Posisi")
+        val g4 = kit.group(col)
+        kit.sliderRow(g4, "Naik / turun", -12, 12, cfg.rowDy, "") { cfg.put("rowDy", it) }
+        kit.footer(col, "Mengatur jam dan semua ikon di baris status bar. Hasilnya langsung terlihat di pratinjau.")
+    }
+
+    private fun pageIsland(): View = page("Dynamic Island", "System UI") { col ->
+        previewFrame(col, 0)
+        val g = kit.group(col)
+        kit.switchRow(g, 1, c("#3A3A3C"), "Dynamic Island", cfg.island) { cfg.put("island", it) }
+        kit.header(col, "Bentuk")
+        val g2 = kit.group(col)
+        kit.sliderRow(g2, "Lebar", 80, 200, cfg.islandW, "") { cfg.put("islandW", it) }
+        kit.sliderRow(g2, "Tinggi", 24, 50, cfg.islandH, "") { cfg.put("islandH", it) }
+        kit.sliderRow(g2, "Jarak dari atas", 0, 30, cfg.islandTop, "") { cfg.put("islandTop", it) }
+        kit.footer(col, "Pil hitam di tengah atas. Sesuaikan agar pas menutup kamera depan HP kamu.")
+    }
+
+    private fun pageAnim(): View = page("Animasi", "System UI") { col ->
+        previewFrame(col, 0)
+        val g = kit.group(col)
+        kit.switchRow(g, 5, c("#AF52DE"), "Animasi status bar", cfg.anim) { cfg.put("anim", it) }
+        kit.switchRow(g, 5, c("#AF52DE"), "Animasi pengisian daya", cfg.chargeAnim) { cfg.put("chargeAnim", it) }
+        kit.footer(col, "Animasi status bar: ikon muncul/hilang dengan pegas, jam berganti halus, baterai terisi mulus, dan status bar turun saat tampil. Pengisian daya: island melebar saat charger dicolok.")
+        kit.header(col, "Coba")
+        val g2 = kit.group(col)
+        kit.row(g2, 5, c("#FFCC00"), "Putar animasi pengisian daya", null, {
+            pvStatus?.playCharge(87)
+            cfg.sp.edit().putLong("testTick", System.currentTimeMillis()).apply()
+        }, pal.blue)
+        kit.row(g2, 0, c("#0A84FF"), "Putar animasi masuk", null, { pvStatus?.replayEnter() }, pal.blue)
+    }
+
+    private fun pageHome(): View = page("Home Indicator", "System UI") { col ->
+        previewFrame(col, 0)
+        val g = kit.group(col)
+        kit.switchRow(g, 2, c("#8E8E93"), "Home indicator", cfg.nav) { cfg.put("nav", it) }
+        kit.header(col, "Garis")
+        val g2 = kit.group(col)
+        kit.sliderRow(g2, "Ketebalan", 3, 9, cfg.lineThick, "") { cfg.put("lineThick", it) }
+        kit.sliderRow(g2, "Panjang", 90, 180, cfg.lineW, "") { cfg.put("lineW", it) }
+        kit.header(col, "Perilaku")
+        val g3 = kit.group(col)
+        kit.switchRow(g3, 2, c("#8E8E93"), "Sembunyikan di layar utama", cfg.hideOnLauncher) { cfg.put("hideLauncher", it) }
+        kit.switchRow(g3, 2, c("#8E8E93"), "Sembunyikan pill bawaan Android", cfg.navCover) { cfg.put("navCover", it) }
+        kit.footer(col, "Garis hilang di layar utama dan muncul lagi saat disentuh. Pill bawaan Android ditutup dengan tambalan kecil seukuran garis.")
+        kit.header(col, "Gesture")
+        val g4 = kit.group(col)
+        kit.segRow(g4, "Mode", listOf("Otomatis", "Sendiri", "Tampilan"), cfg.ownGesture) { cfg.put("ownGesture", it) }
+        kit.footer(col, "Otomatis: gesture sendiri hanya dipakai bila Android memakai 3 tombol; pada gesture Android, area sentuh tidak diambil sama sekali. Jendela garis hanya seukuran garis, jadi ikon panah dan keyboard di bar bawah tetap berfungsi.")
+    }
+
+    private fun pageAdvanced(): View = page("Lanjutan", "System UI") { col ->
+        val g = kit.group(col)
+        kit.switchRow(g, 7, c("#8E8E93"), "Sembunyikan ikon bawaan", cfg.hideStock) { cfg.put("hideStock", it) }
+        kit.footer(col, "Menghilangkan ikon status bar bawaan Android dan pill gesture bawaan. Butuh izin Setelan Sistem lewat adb (lihat Layanan & Izin). Tanpa izin, ikon bawaan tetap tertutup oleh Latar Otomatis.")
     }
 }

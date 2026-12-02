@@ -224,6 +224,50 @@ class GlyphView(ctx: Context, private val kind: Int) : View(ctx) {
                 c.drawPath(pth, f)
             }
             6 -> for (i in 0..3) rr(0.20f + i * 0.17f, 0.70f - i * 0.12f, 0.31f + i * 0.17f, 0.80f, 0.03f, f)
+            8 -> { // pesawat
+                val pth = Path()
+                val pts = floatArrayOf(0.5f,0.12f, 0.57f,0.35f, 0.85f,0.55f, 0.85f,0.62f, 0.57f,0.52f, 0.55f,0.75f, 0.65f,0.82f,
+                    0.65f,0.88f, 0.5f,0.84f, 0.35f,0.88f, 0.35f,0.82f, 0.45f,0.75f, 0.43f,0.52f, 0.15f,0.62f, 0.15f,0.55f, 0.43f,0.35f)
+                pth.moveTo(pts[0] * w, pts[1] * h)
+                var k = 2
+                while (k < pts.size) { pth.lineTo(pts[k] * w, pts[k + 1] * h); k += 2 }
+                pth.close()
+                c.save(); c.rotate(-45f, w / 2, h / 2); c.drawPath(pth, f); c.restore()
+            }
+            9, 15 -> { // bel (15 = bel dicoret / senyap)
+                val pth = Path()
+                pth.moveTo(0.5f * w, 0.18f * h)
+                pth.cubicTo(0.34f * w, 0.18f * h, 0.30f * w, 0.34f * h, 0.30f * w, 0.50f * h)
+                pth.lineTo(0.30f * w, 0.62f * h); pth.lineTo(0.22f * w, 0.72f * h); pth.lineTo(0.78f * w, 0.72f * h)
+                pth.lineTo(0.70f * w, 0.62f * h); pth.lineTo(0.70f * w, 0.50f * h)
+                pth.cubicTo(0.70f * w, 0.34f * h, 0.66f * w, 0.18f * h, 0.5f * w, 0.18f * h)
+                pth.close()
+                c.drawPath(pth, f)
+                c.drawCircle(0.5f * w, 0.80f * h, w * 0.06f, f)
+                if (kind == 15) c.drawLine(0.22f * w, 0.20f * h, 0.78f * w, 0.84f * h, s)
+            }
+            10 -> { // bulan
+                val a = Path(); a.addCircle(0.5f * w, 0.5f * h, w * 0.3f, Path.Direction.CW)
+                val b = Path(); b.addCircle(0.62f * w, 0.4f * h, w * 0.26f, Path.Direction.CW)
+                a.op(b, Path.Op.DIFFERENCE)
+                c.drawPath(a, f)
+            }
+            11 -> { // bluetooth
+                val pth = Path()
+                pth.moveTo(0.34f * w, 0.34f * h); pth.lineTo(0.66f * w, 0.66f * h); pth.lineTo(0.5f * w, 0.82f * h)
+                pth.lineTo(0.5f * w, 0.18f * h); pth.lineTo(0.66f * w, 0.34f * h); pth.lineTo(0.34f * w, 0.66f * h)
+                c.drawPath(pth, s)
+            }
+            12 -> { // panah lokasi
+                val pth = Path()
+                pth.moveTo(0.74f * w, 0.26f * h); pth.lineTo(0.30f * w, 0.48f * h); pth.lineTo(0.52f * w, 0.52f * h)
+                pth.lineTo(0.56f * w, 0.74f * h); pth.close()
+                c.drawPath(pth, f)
+            }
+            13 -> { // VPN
+                f.textSize = w * 0.27f; f.textAlign = Paint.Align.CENTER; f.typeface = Typeface.DEFAULT_BOLD
+                c.drawText("VPN", 0.5f * w, 0.5f * h + w * 0.095f, f)
+            }
             else -> for (i in 0..2) c.drawCircle((0.3f + i * 0.2f) * w, 0.5f * h, w * 0.06f, f)
         }
     }
