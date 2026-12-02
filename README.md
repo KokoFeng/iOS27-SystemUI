@@ -1,4 +1,6 @@
 # iOS27-SystemUI
-Status bar + navigation bar (home indicator) bergaya iOS 27 liquid glass untuk Android 8+ (diuji target Android 12).
-Tanpa library tambahan. Semua ikon = Vector Drawable di app/src/main/res/drawable.
-Build: push ke GitHub, APK ada di tab Actions > Artifacts.
+Status bar + home indicator bergaya iOS 27 untuk Android 9+ (minSdk 28, target 34).
+- Ikon status bar: paket PNG dari user (app/src/main/res/drawable-nodpi)
+- Font jam: Inter SemiBold (OFL, lihat INTER_LICENSE.txt), mirip SF Pro
+- Status bar dan home indicator = dua komponen terpisah (StatusBarView / NavBarController)
+Build: push ke GitHub, APK ada di Actions > Artifacts.

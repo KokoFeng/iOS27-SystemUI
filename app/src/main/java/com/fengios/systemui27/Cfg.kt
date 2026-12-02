@@ -31,4 +31,15 @@ class Cfg(ctx: Context) {
     val islandTop get() = i("islandTop", 11)
     val lineThick get() = i("lineThick", 5)
     val lineW get() = i("lineW", 134)
+
+    // ukuran & jarak status bar
+    val timeSize get() = i("timeSize", 17)      // dp
+    val iconScale get() = i("iconScale", 100)   // persen
+    val iconGap get() = i("iconGap", 7)         // dp antar ikon
+    val timeDx get() = i("timeDx", 0)
+    val iconsDx get() = i("iconsDx", 0)
+    val rowDy get() = i("rowDy", 0)
+
+    /** 0 = otomatis (gesture sendiri hanya jika sistem bukan gesture), 1 = selalu, 2 = tidak (hanya tampilan) */
+    val ownGesture get() = i("ownGesture", 0)
 }

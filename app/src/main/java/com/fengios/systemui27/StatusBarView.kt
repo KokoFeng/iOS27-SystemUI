@@ -1,85 +1,250 @@
 package com.fengios.systemui27
 
+import android.animation.TimeInterpolator
+import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.view.View
+import android.view.animation.DecelerateInterpolator
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
+import kotlin.math.sqrt
 
-/** Satu View untuk seluruh status bar: ringan, tanpa layout bertingkat. */
+/** Interpolator pegas (damped spring) seperti animasi Dynamic Island. */
+class Spring(private val zeta: Float = 0.62f, private val w: Float = 16f) : TimeInterpolator {
+    private val wd = w * sqrt(1f - zeta * zeta)
+    override fun getInterpolation(t: Float): Float {
+        if (t >= 1f) return 1f
+        val e = exp(-zeta * w * t)
+        return 1f - e * (cos(wd * t) + (zeta * w / wd) * sin(wd * t))
+    }
+}
+
+/** Satu View untuk seluruh status bar: ringan, memakai ikon PNG dari paket user + font Inter (mirip SF Pro). */
 class StatusBarView(ctx: Context) : View(ctx) {
     private val d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
 
+    // ---- data ----
     var statusH = dp(48f)
     var timeText = "9:41"
-    var signal = 4
+    var signal = 4          // 0..4, -1 = tanpa SIM
     var netType = ""
-    var wifi = 0 // 0 = tidak tersambung, 1..3 = level
+    var wifi = 0            // 0 = mati, 1..3 = level
     var battery = 100
     var charging = false
     var powerSave = false
     var percentInside = true
     var iconColor = Color.WHITE
     var bgColor = Color.TRANSPARENT
+    var landscape = false
+
+    // ---- gaya (bisa diatur user) ----
     var island = true
     var islandW = 126f
     var islandH = 37f
     var islandTop = 11f
-    var landscape = false
-    var islandText = ""
+    var timeSize = 17f
+    var iconScale = 1f
+    var iconGap = 7f
+    var timeDx = 0f
+    var iconsDx = 0f
+    var rowDy = 0f
+
+    fun applyCfg(c: Cfg) {
+        island = c.island
+        islandW = c.islandW.toFloat(); islandH = c.islandH.toFloat(); islandTop = c.islandTop.toFloat()
+        timeSize = c.timeSize.toFloat()
+        iconScale = c.iconScale / 100f
+        iconGap = c.iconGap.toFloat()
+        timeDx = c.timeDx.toFloat(); iconsDx = c.iconsDx.toFloat(); rowDy = c.rowDy.toFloat()
+        percentInside = c.percentInside
+        invalidate()
+    }
+
+    // ---- animasi island ----
     var expand = 0f
-        set(v) {
-            field = v
-            invalidate()
+        set(v) { field = v; invalidate() }
+    private var islandPct = 100
+    private var islandFill = 0f
+    private var islandRed = false
+    private var expandAnim: ValueAnimator? = null
+    private var fillAnim: ValueAnimator? = null
+
+    private val collapseRun = Runnable {
+        expandAnim?.cancel()
+        expandAnim = run(expand, 0f, 520, Spring(0.9f, 18f)) { expand = it }
+    }
+
+    private fun run(from: Float, to: Float, ms: Long, ip: TimeInterpolator, set: (Float) -> Unit): ValueAnimator =
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = ms
+            interpolator = ip
+            addUpdateListener { set(from + (to - from) * (it.animatedValue as Float)) }
+            start()
         }
 
+    /** Animasi "mengisi daya": island melebar (pegas), persen di kiri, baterai hijau/merah terisi di kanan. */
+    fun playCharge(pct: Int) {
+        islandPct = pct
+        islandRed = pct <= 20
+        islandFill = 0f
+        removeCallbacks(collapseRun)
+        expandAnim?.cancel(); fillAnim?.cancel()
+        expandAnim = run(expand, 1f, 800, Spring(0.62f, 16f)) { expand = it }
+        fillAnim = run(0f, pct.coerceIn(0, 100) / 100f, 750, DecelerateInterpolator(1.6f)) {
+            islandFill = it; invalidate()
+        }.also { it.startDelay = 220 }
+        postDelayed(collapseRun, 3000)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(collapseRun)
+        expandAnim?.cancel(); fillAnim?.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    // ---- cat & aset ----
     private val green = Color.parseColor("#34C759")
     private val yellow = Color.parseColor("#FFCC00")
     private val red = Color.parseColor("#FF3B30")
 
-    private fun semibold(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-        else Typeface.create("sans-serif-medium", Typeface.BOLD)
+    private val font: Typeface = try {
+        resources.getFont(R.font.inter_semibold)
+    } catch (_: Throwable) {
+        Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        typeface = semibold()
+        textAlign = Paint.Align.CENTER; typeface = font
+        fontFeatureSettings = "case"
+        letterSpacing = -0.01f
     }
     private val np = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.LEFT
-        typeface = semibold()
+        textAlign = Paint.Align.LEFT; typeface = font
+        letterSpacing = -0.01f
     }
     private val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.LEFT
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        textAlign = Paint.Align.LEFT; typeface = font
+        letterSpacing = -0.03f
     }
+    private val pic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val dst = RectF()
     private val clip = Path()
+    private val boltVec: Drawable = resources.getDrawable(R.drawable.ic_bolt, context.theme).mutate()
 
-    private fun vd(id: Int): Drawable = resources.getDrawable(id, context.theme).mutate()
-    private val sig = intArrayOf(
-        R.drawable.ic_sig_1, R.drawable.ic_sig_2, R.drawable.ic_sig_3, R.drawable.ic_sig_4
-    ).map { vd(it) }
-    private val wf = intArrayOf(
-        R.drawable.ic_wifi_1, R.drawable.ic_wifi_2, R.drawable.ic_wifi_3
-    ).map { vd(it) }
-    private val bat = vd(R.drawable.ic_battery)
-    private val bolt = vd(R.drawable.ic_bolt)
+    private val cache = HashMap<String, Bitmap>()
+    private fun bmp(name: String): Bitmap? {
+        cache[name]?.let { return it }
+        val id = resources.getIdentifier(name, "drawable", context.packageName)
+        if (id == 0) return null
+        val b = BitmapFactory.decodeResource(resources, id, BitmapFactory.Options().apply { inScaled = false })
+        if (b != null) cache[name] = b
+        return b
+    }
 
-    private fun lum(c: Int) =
-        (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f
+    private var lastTint = 1
+    private var lastFilter: PorterDuffColorFilter? = null
+    private fun img(c: Canvas, name: String, x: Float, y: Float, w: Float, h: Float, tint: Int?, a: Int = 255) {
+        val b = bmp(name) ?: return
+        dst.set(x, y, x + w, y + h)
+        if (tint == null) pic.colorFilter = null
+        else {
+            if (lastFilter == null || lastTint != tint) {
+                lastFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN); lastTint = tint
+            }
+            pic.colorFilter = lastFilter
+        }
+        pic.alpha = a
+        c.drawBitmap(b, null, dst, pic)
+    }
 
-    private fun ic(c: Canvas, dr: Drawable, x: Float, y: Float, w: Float, h: Float, color: Int, a: Int = 255) {
-        dr.setBounds(Math.round(x), Math.round(y), Math.round(x + w), Math.round(y + h))
-        dr.setTint(color)
-        dr.alpha = a
-        dr.draw(c)
+    private fun lum(c: Int) = (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f
+
+    /** Gambar baterai iOS memakai border dari paket + isi dihitung presisi. */
+    private fun drawBattery(
+        c: Canvas, x: Float, cy: Float, h: Float, pct: Int, chg: Boolean, ps: Boolean,
+        color: Int, inside: Boolean, frac: Float = -1f, fillOverride: Int = 0, boltOverlay: Boolean = false, a: Int = 255
+    ) {
+        val w = h * 97f / 45f
+        val sx = w / 97f
+        val top = cy - h / 2
+        img(c, "ic_battery_border_white", x, top, w, h, color, a)
+
+        if (chg && !inside && fillOverride == 0 && !boltOverlay) {
+            val n = ((pct + 5) / 10).coerceIn(0, 10)
+            val nm = if (lum(color) >= 0.5f) "ic_battery_green_$n" else "ic_battery_green_dark_$n"
+            img(c, nm, x, top, w, h, null, a)
+            return
+        }
+
+        val f = if (frac >= 0f) frac else pct.coerceIn(0, 100) / 100f
+        val fillColor = when {
+            fillOverride != 0 -> fillOverride
+            chg -> green
+            ps -> yellow
+            pct <= 20 -> red
+            else -> color
+        }
+        val l = x + 10 * sx
+        val r = x + 78 * sx
+        val t = top + 7 * sx
+        val b = top + 38 * sx
+        val fr = l + (r - l) * f
+        if (f > 0f) {
+            clip.reset()
+            clip.addRoundRect(RectF(l, t, r, b), 8.5f * sx, 8.5f * sx, Path.Direction.CW)
+            c.save()
+            c.clipPath(clip)
+            p.color = fillColor
+            p.alpha = a
+            c.drawRect(l, t, fr, b, p)
+            c.restore()
+        }
+        if (boltOverlay) img(c, "icon_charging_white", x, top, w, h, null, a)
+
+        if (inside) {
+            val s = pct.coerceIn(0, 100).toString()
+            bp.textSize = 27f * sx
+            val fm = bp.fontMetrics
+            val ty = cy - (fm.ascent + fm.descent) / 2
+            val showBolt = chg && pct < 100
+            val boltW = 12f * sx
+            val boltH = 19f * sx
+            val g = 2f * sx
+            val tw = bp.measureText(s)
+            val contentW = tw + if (showBolt) boltW + g else 0f
+            val sxStart = (l + r) / 2 - contentW / 2
+            val inverse = if (lum(fillColor) > 0.5f) Color.BLACK else Color.WHITE
+            fun content(col: Int) {
+                bp.color = col
+                bp.alpha = a
+                var tx = sxStart
+                if (showBolt) {
+                    boltVec.setBounds(
+                        Math.round(sxStart), Math.round(cy - boltH / 2),
+                        Math.round(sxStart + boltW), Math.round(cy + boltH / 2)
+                    )
+                    boltVec.setTint(col); boltVec.alpha = a; boltVec.draw(c)
+                    tx += boltW + g
+                }
+                c.drawText(s, tx, ty, bp)
+            }
+            c.save(); c.clipRect(x, top, fr, top + h); content(inverse); c.restore()
+            c.save(); c.clipRect(fr, top, x + w, top + h); content(color); c.restore()
+        }
     }
 
     override fun onDraw(c: Canvas) {
@@ -92,45 +257,51 @@ class StatusBarView(ctx: Context) : View(ctx) {
         val iTop = dp(islandTop)
         val iH = dp(islandH)
         val iW = dp(islandW)
-        val cy = if (showIsland) iTop + iH / 2 else statusH / 2
+        val cy = (if (showIsland) iTop + iH / 2 else statusH / 2) + dp(rowDy)
         val iL = (w - iW) / 2
         val iR = iL + iW
         val leftEnd = if (showIsland) iL else w * 0.38f
         val rightStart = if (showIsland) iR else w * 0.62f
 
-        if (showIsland) drawIsland(c, w, iTop, iH, iW)
+        if (showIsland) drawIsland(c, w, iTop, iH, iW, iL, iR)
 
-        // ---- jam ----
-        tp.color = iconColor
-        tp.textSize = dp(16.5f)
+        // ---- jam (Inter SemiBold ~ SF Pro) ----
+        tp.color = iconColor; tp.alpha = 255
+        tp.textSize = dp(timeSize)
         val tfm = tp.fontMetrics
         val ty = cy - (tfm.ascent + tfm.descent) / 2
         val tw = tp.measureText(timeText)
-        val tx = if (landscape) dp(28f) + tw / 2 else leftEnd / 2
+        val tx = (if (landscape) dp(28f) + tw / 2 else leftEnd / 2) + dp(timeDx)
         c.drawText(timeText, tx, ty, tp)
 
         // ---- klaster kanan ----
-        val gap = dp(6f)
-        val sigW = dp(17f); val sigH = dp(11f)
-        val wifiW = dp(17f); val wifiH = dp(12f)
-        val batW = dp(27f); val batH = dp(13f)
-        np.color = iconColor
-        np.textSize = dp(12.5f)
+        val hh = dp(15f) * iconScale
+        val gap = dp(iconGap)
+        val sigW = hh * 70f / 45f
+        val wifiW = hh * 64f / 45f
+        val batW = hh * 97f / 45f
+        np.color = iconColor; np.alpha = 255
+        np.textSize = hh * 0.82f
         val nfm = np.fontMetrics
         val ny = cy - (nfm.ascent + nfm.descent) / 2
         val netW = if (wifi > 0) wifiW else if (netType.isNotEmpty()) np.measureText(netType) else 0f
         val pctOut = if (!percentInside) "$battery%" else ""
-        val pctW = if (pctOut.isNotEmpty()) np.measureText(pctOut) + dp(4f) else 0f
-        val boltOutW = if (charging && !percentInside) dp(6f) + dp(3f) else 0f
-        val total = sigW + gap + (if (netW > 0) netW + gap else 0f) + pctW + boltOutW + batW
-        val cx = if (landscape) w - dp(28f) - total / 2 else (rightStart + w) / 2
+        val pctW = if (pctOut.isNotEmpty()) np.measureText(pctOut) + dp(2f) else 0f
+        val total = sigW + gap + (if (netW > 0) netW + gap else 0f) + pctW + batW
+        val cx = (if (landscape) w - dp(28f) - total / 2 else (rightStart + w) / 2) + dp(iconsDx)
         var x = cx - total / 2
+        val top = cy - hh / 2
 
-        for (i in 0..3) ic(c, sig[i], x, cy - sigH / 2, sigW, sigH, iconColor, if (i < signal) 255 else 90)
+        if (signal < 0) img(c, "ic_wave_nosim", x, top, sigW, hh, iconColor)
+        else {
+            img(c, "ic_wave_4", x, top, sigW, hh, iconColor, 90)
+            if (signal in 1..4) img(c, "ic_wave_$signal", x, top, sigW, hh, iconColor)
+        }
         x += sigW + gap
 
         if (wifi > 0) {
-            for (i in 0..2) ic(c, wf[i], x, cy - wifiH / 2, wifiW, wifiH, iconColor, if (i < wifi) 255 else 90)
+            img(c, "ic_wifi_3", x, top, wifiW, hh, iconColor, 90)
+            img(c, "ic_wifi_${wifi.coerceIn(1, 3)}", x, top, wifiW, hh, iconColor)
             x += wifiW + gap
         } else if (netType.isNotEmpty()) {
             c.drawText(netType, x, ny, np)
@@ -141,79 +312,42 @@ class StatusBarView(ctx: Context) : View(ctx) {
             c.drawText(pctOut, x, ny, np)
             x += pctW
         }
-        if (boltOutW > 0f) {
-            ic(c, bolt, x, cy - dp(4f), dp(5f), dp(8f), green)
-            x += boltOutW
-        }
-
-        // ---- baterai ----
-        val by = cy - batH / 2
-        ic(c, bat, x, by, batW, batH, iconColor)
-        val pct = battery.coerceIn(0, 100)
-        val fillColor = when {
-            charging -> green
-            powerSave -> yellow
-            pct <= 20 -> red
-            else -> iconColor
-        }
-        val inL = x + dp(1.9f); val inR = x + dp(22.1f)
-        val inT = by + dp(1.9f); val inB = by + dp(11.1f)
-        val fr = inL + (inR - inL) * pct / 100f
-        if (pct > 0) {
-            clip.reset()
-            clip.addRoundRect(RectF(inL, inT, inR, inB), dp(2.3f), dp(2.3f), Path.Direction.CW)
-            c.save()
-            c.clipPath(clip)
-            p.color = fillColor
-            c.drawRect(inL, inT, fr, inB, p)
-            c.restore()
-        }
-        if (percentInside) {
-            val s = pct.toString()
-            bp.textSize = dp(10f)
-            val bfm = bp.fontMetrics
-            val by2 = cy - (bfm.ascent + bfm.descent) / 2
-            val showBolt = charging && pct < 100
-            val boltW = dp(4.8f); val bg = dp(1f)
-            val bw = bp.measureText(s)
-            val contentW = bw + if (showBolt) boltW + bg else 0f
-            val sx = (inL + inR) / 2 - contentW / 2
-            val inverse = if (lum(fillColor) > 0.5f) Color.BLACK else Color.WHITE
-            fun content(col: Int) {
-                bp.color = col
-                var tx2 = sx
-                if (showBolt) {
-                    ic(c, bolt, sx, cy - dp(3.6f), boltW, dp(7.2f), col)
-                    tx2 += boltW + bg
-                }
-                c.drawText(s, tx2, by2, bp)
-            }
-            c.save(); c.clipRect(x, by, fr, by + batH); content(inverse); c.restore()
-            c.save(); c.clipRect(fr, by, x + batW, by + batH); content(iconColor); c.restore()
-        }
+        drawBattery(c, x, cy, hh, battery, charging, powerSave, iconColor, percentInside)
     }
 
-    private fun drawIsland(c: Canvas, w: Float, iTop: Float, iH: Float, iW: Float) {
+    private fun drawIsland(c: Canvas, w: Float, iTop: Float, iH: Float, iW: Float, iL: Float, iR: Float) {
         val e = expand
-        val maxW = minOf(w * 0.62f, dp(230f))
-        val cw = iW + (maxW - iW) * e
-        val ch = iH + dp(6f) * e
+        val ext = minOf(dp(124f), (w - iW) * 0.5f - dp(12f))
+        val cw = iW + ext * e
+        val ch = iH + dp(1.5f) * e
         val l = (w - cw) / 2
-        val t = iTop - dp(1f) * e
+        val t = iTop - dp(0.75f) * e
         p.color = Color.BLACK
         c.drawRoundRect(l, t, l + cw, t + ch, ch / 2, ch / 2, p)
-        val a = ((e - 0.55f) / 0.45f).coerceIn(0f, 1f)
-        if (a > 0f) {
-            val al = (255 * a).toInt()
-            tp.textSize = dp(13f)
-            tp.color = Color.argb(al, 255, 255, 255)
-            val tfm = tp.fontMetrics
-            val tw = tp.measureText(islandText)
-            val bw = dp(5f) + dp(6f)
-            val start = (w - (tw + bw)) / 2
-            val cy = t + ch / 2
-            ic(c, bolt, start, cy - dp(4f), dp(5f), dp(8f), green, al)
-            c.drawText(islandText, start + bw + tw / 2, cy - (tfm.ascent + tfm.descent) / 2, tp)
-        }
+        val a = ((e - 0.45f) / 0.55f).coerceIn(0f, 1f)
+        if (a <= 0f) return
+        val al = (255 * a).toInt()
+        val sc = 0.78f + 0.22f * a
+        val cy = t + ch / 2
+
+        // kiri: persen
+        val lcx = (l + iL) / 2
+        tp.textSize = dp(timeSize) * 0.86f
+        tp.color = Color.WHITE; tp.alpha = al
+        val fm = tp.fontMetrics
+        c.save(); c.scale(sc, sc, lcx, cy)
+        c.drawText("$islandPct%", lcx, cy - (fm.ascent + fm.descent) / 2, tp)
+        c.restore()
+
+        // kanan: baterai hijau (>20%) / merah (<=20%) + petir
+        val bh = dp(15f)
+        val bw = bh * 97f / 45f
+        val rcx = (iR + l + cw) / 2
+        c.save(); c.scale(sc, sc, rcx, cy)
+        drawBattery(
+            c, rcx - bw / 2, cy, bh, islandPct, true, false, Color.WHITE, false,
+            frac = islandFill, fillOverride = if (islandRed) red else green, boltOverlay = true, a = al
+        )
+        c.restore()
     }
 }

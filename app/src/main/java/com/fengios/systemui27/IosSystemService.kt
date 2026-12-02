@@ -38,7 +38,6 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.animation.AccelerateDecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -51,16 +50,15 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private lateinit var cfg: Cfg
 
     private var sv: StatusBarView? = null
-    private var nv: HomeBarView? = null
+    private lateinit var nav: NavBarController
     private var slp: WindowManager.LayoutParams? = null
-    private var nlp: WindowManager.LayoutParams? = null
 
     // ---- state ----
     private var curPkg = ""
     private var homePkgs: Set<String> = emptySet()
     private var topColor = Color.BLACK
     private var botColor = Color.BLACK
-    private var navCoverH = 0
+    private var lastPct = 100
     private var screenOn = true
     private var lastPlugged = false
     private var batPct = 100
@@ -74,7 +72,6 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private var wifiRssi = Int.MIN_VALUE
 
     private var colorAnim: ValueAnimator? = null
-    private var islandAnim: ValueAnimator? = null
     private var shotBusy = false
 
     private var rcv: BroadcastReceiver? = null
@@ -100,6 +97,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         super.onServiceConnected()
         cfg = Cfg(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        nav = NavBarController(this, cfg, wm)
         homePkgs = packageManager.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
         ).map { it.activityInfo.packageName }.toSet()
@@ -137,8 +135,8 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         runCatching { netCb?.let { cm?.unregisterNetworkCallback(it) } }
         unregisterTel()
         sv?.let { runCatching { wm.removeView(it) } }
-        nv?.let { runCatching { wm.removeView(it) } }
-        sv = null; nv = null
+        if (::nav.isInitialized) nav.remove()
+        sv = null
         if (::cfg.isInitialized) restoreStock()
         super.onDestroy()
     }
@@ -149,6 +147,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
 
     override fun onSharedPreferenceChanged(sp: SharedPreferences, key: String?) {
         if (key == "permTick") { unregisterTel(); registerTel() }
+        if (key == "testTick") { h.post { sv?.playCharge(batPct) }; return }
         h.removeCallbacks(applyRun)
         h.postDelayed(applyRun, 80)
     }
@@ -158,7 +157,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private fun applyAll() {
         if (!::cfg.isInitialized) return
         ensureStatus()
-        ensureNav()
+        nav.ensure()
         pushAll()
         applyColors(false)
         updateLauncherState()
@@ -215,52 +214,13 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         runCatching { wm.updateViewLayout(sv, lp) }
     }
 
-    private fun ensureNav() {
-        if (!cfg.nav) {
-            nv?.let { runCatching { wm.removeView(it) } }
-            nv = null; nlp = null
-            return
-        }
-        val mode = runCatching { Settings.Secure.getInt(contentResolver, "navigation_mode", 0) }.getOrDefault(0)
-        val gestH = sysDim("navigation_bar_gesture_height", dpi(24))
-        val barH = sysDim("navigation_bar_height", dpi(48))
-        val ch = maxOf(if (mode == 2 || land) gestH else barH, dpi(30))
-        navCoverH = ch
-
-        var lp = nlp
-        if (nv == null || lp == null) {
-            lp = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT, ch,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                overlayFlags(), PixelFormat.TRANSLUCENT
-            )
-            lp.gravity = Gravity.BOTTOM
-            if (Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = cutoutMode()
-            nlp = lp
-            val v = HomeBarView(this)
-            v.onHome = { performGlobalAction(GLOBAL_ACTION_HOME) }
-            v.onRecents = { performGlobalAction(GLOBAL_ACTION_RECENTS) }
-            v.onBack = { performGlobalAction(GLOBAL_ACTION_BACK) }
-            v.onTouch = { down ->
-                h.removeCallbacks(rehide)
-                if (down) nv?.setHidden(false) else h.postDelayed(rehide, 1600)
-            }
-            nv = v
-            wm.addView(v, lp)
-        }
-        lp.height = ch
-        runCatching { wm.updateViewLayout(nv, lp) }
-    }
-
-    private val rehide = Runnable { updateLauncherState() }
-
     private fun updateLauncherState() {
-        val onLauncher = curPkg in homePkgs
-        nv?.setHidden(onLauncher && cfg.hideOnLauncher)
+        nav.setOnLauncher(curPkg in homePkgs)
     }
 
     private fun pushAll() {
         sv?.let {
+            it.applyCfg(cfg)
             it.timeText = timeStr()
             it.signal = sigLvl
             it.netType = netT
@@ -268,17 +228,8 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
             it.battery = batPct
             it.charging = chg
             it.powerSave = psave
-            it.percentInside = cfg.percentInside
-            it.island = cfg.island
-            it.islandW = cfg.islandW.toFloat()
-            it.islandH = cfg.islandH.toFloat()
-            it.islandTop = cfg.islandTop.toFloat()
             it.landscape = land
             it.invalidate()
-        }
-        nv?.let {
-            it.thick = cfg.lineThick.toFloat()
-            it.lineW = cfg.lineW.toFloat()
         }
     }
 
@@ -291,8 +242,6 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     }
 
     private fun applyColors(animate: Boolean) {
-        val s = sv
-        val n = nv
         val sIcon = iconFor(topColor)
         val nIcon = iconFor(botColor)
         val rgbTop = topColor and 0x00FFFFFF
@@ -303,14 +252,13 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
             else -> rgbTop or (0x55 shl 24)
         }
         val nBg = if (cfg.navCover) rgbBot or (0xFF shl 24) else rgbBot
+        nav.setColors(nIcon, nBg, animate)
+        val s = sv ?: return
         colorAnim?.cancel()
-        val sI0 = s?.iconColor ?: sIcon
-        val sB0 = s?.bgColor ?: sBg
-        val nI0 = n?.lineColor ?: nIcon
-        val nB0 = n?.bgColor ?: nBg
+        val sI0 = s.iconColor
+        val sB0 = s.bgColor
         if (!animate) {
-            s?.iconColor = sIcon; s?.bgColor = sBg; s?.invalidate()
-            n?.lineColor = nIcon; n?.bgColor = nBg
+            s.iconColor = sIcon; s.bgColor = sBg; s.invalidate()
             return
         }
         val ev = ArgbEvaluator()
@@ -319,15 +267,9 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
             interpolator = AccelerateDecelerateInterpolator()
             addUpdateListener {
                 val f = it.animatedValue as Float
-                s?.let { v ->
-                    v.iconColor = ev.evaluate(f, sI0, sIcon) as Int
-                    v.bgColor = ev.evaluate(f, sB0, sBg) as Int
-                    v.invalidate()
-                }
-                n?.let { v ->
-                    v.lineColor = ev.evaluate(f, nI0, nIcon) as Int
-                    v.bgColor = ev.evaluate(f, nB0, nBg) as Int
-                }
+                s.iconColor = ev.evaluate(f, sI0, sIcon) as Int
+                s.bgColor = ev.evaluate(f, sB0, sBg) as Int
+                s.invalidate()
             }
             start()
         }
@@ -383,14 +325,14 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         })
     }
 
-    private fun avg(b: Bitmap, y0: Int, y1: Int): Int {
+    private fun avg(b: Bitmap, y0: Int, y1: Int, xa: Int = 0, xb: Int = b.width): Int {
         val hh = b.height
         val ya = y0.coerceIn(0, hh - 1)
         val yb = y1.coerceIn(ya, hh - 1)
         var r = 0L; var g = 0L; var bl = 0L; var n = 0
-        val stepX = maxOf(1, b.width / 24)
-        var x = stepX / 2
-        while (x < b.width) {
+        val stepX = maxOf(1, (xb - xa) / 24)
+        var x = xa + stepX / 2
+        while (x < xb && x < b.width) {
             var y = ya
             while (y <= yb) {
                 val c = b.getPixel(x, y)
@@ -406,7 +348,9 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private fun analyse(b: Bitmap) {
         val statusPx = sv?.statusH?.toInt() ?: dpi(48)
         val top = avg(b, statusPx + dpi(2), statusPx + dpi(10))
-        val bot = avg(b, b.height - navCoverH - dpi(10), b.height - navCoverH - dpi(2))
+        val nh = nav.heightPx
+        val cxm = b.width / 2
+        val bot = avg(b, b.height - nh - dpi(10), b.height - nh - dpi(2), cxm - nav.widthPx / 2, cxm + nav.widthPx / 2)
         h.post {
             val diff = Math.abs(Color.red(top) - Color.red(topColor)) + Math.abs(Color.green(top) - Color.green(topColor)) +
                     Math.abs(Color.blue(top) - Color.blue(topColor)) + Math.abs(Color.red(bot) - Color.red(botColor)) +
@@ -476,8 +420,10 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         sv?.let {
             it.battery = batPct; it.charging = chg; it.powerSave = psave; it.invalidate()
         }
-        if (plugged && !lastPlugged) showIsland("$batPct%")
+        if (plugged && !lastPlugged) sv?.playCharge(batPct)
+        else if (!plugged && batPct <= 20 && lastPct > 20) sv?.playCharge(batPct)
         lastPlugged = plugged
+        lastPct = batPct
     }
 
     private fun pushWifi() {
@@ -580,34 +526,6 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
             overrideType = telephonyDisplayInfo.overrideNetworkType
             netT = label(); pushNet()
         }
-    }
-
-    // ------------------------------------------------------------------ animasi Dynamic Island
-
-    private val collapse = Runnable {
-        val v = sv ?: return@Runnable
-        islandAnim?.cancel()
-        islandAnim = ValueAnimator.ofFloat(v.expand, 0f).apply {
-            duration = 380
-            interpolator = AccelerateDecelerateInterpolator()
-            addUpdateListener { v.expand = it.animatedValue as Float }
-            start()
-        }
-    }
-
-    private fun showIsland(text: String) {
-        val v = sv ?: return
-        if (!cfg.island || land) return
-        v.islandText = text
-        islandAnim?.cancel()
-        islandAnim = ValueAnimator.ofFloat(v.expand, 1f).apply {
-            duration = 450
-            interpolator = OvershootInterpolator(1.4f)
-            addUpdateListener { v.expand = it.animatedValue as Float }
-            start()
-        }
-        h.removeCallbacks(collapse)
-        h.postDelayed(collapse, 2600)
     }
 
     // ------------------------------------------------------------------ ikon bawaan (opsional)

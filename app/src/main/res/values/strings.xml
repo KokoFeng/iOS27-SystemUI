@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">iOS 27 System UI</string>
-    <string name="svc_desc">Menampilkan status bar dan navigation bar bergaya iOS 27 di atas semua aplikasi, serta menjalankan gesture Home, Recent Apps dan Kembali. Layar dibaca hanya untuk mendeteksi warna latar agar ikon otomatis terang/gelap.</string>
+    <string name="svc_desc">Menampilkan status bar dan home indicator bergaya iOS 27 di atas aplikasi lain. Layar dibaca hanya untuk mendeteksi warna latar agar ikon otomatis terang/gelap.</string>
 </resources>

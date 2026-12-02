@@ -5,14 +5,14 @@ plugins {
 
 android {
     namespace 'com.fengios.systemui27'
-    compileSdk 34
+    compileSdk 35
 
     defaultConfig {
         applicationId "com.fengios.systemui27"
-        minSdk 26
-        targetSdk 33
-        versionCode 1
-        versionName "1.0"
+        minSdk 28
+        targetSdk 34
+        versionCode 2
+        versionName "1.1"
     }
 
     buildTypes {

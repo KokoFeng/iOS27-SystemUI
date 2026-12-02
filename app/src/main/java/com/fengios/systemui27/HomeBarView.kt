@@ -63,8 +63,10 @@ class HomeBarView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         if (Color.alpha(bgColor) > 0) {
+            // tambalan kecil penutup pill bawaan Android, hanya seukuran jendela kecil ini
             p.color = bgColor
-            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
+            val r = height / 2f
+            c.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), r, r, p)
         }
         val s = 1f + 0.06f * press + 0.10f * lift
         val lw = dp(lineW) * s
