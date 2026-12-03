@@ -537,8 +537,8 @@ class StatusBarView(ctx: Context) : View(ctx) {
             val cxm = x + wifiW * cl(6) / 2
             pop(c, 6, cxm, cy) { al ->
                 val wx = cxm - wifiW / 2
-                img(c, "ic_wifi_3", wx, top, wifiW, hh, iconColor, min(al, 90))
-                img(c, "ic_wifi_${wifi.coerceIn(1, 3)}", wx, top, wifiW, hh, iconColor, al)
+                img(c, "sb_wifi_3", wx, top, wifiW, hh, iconColor, min(al, 90))
+                img(c, "sb_wifi_${wifi.coerceIn(1, 3)}", wx, top, wifiW, hh, iconColor, al)
             }
             x += (wifiW + gap) * cl(6)
         }

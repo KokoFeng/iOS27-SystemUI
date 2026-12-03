@@ -485,7 +485,11 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         val on = runCatching { wmg.isWifiEnabled }.getOrDefault(false)
         val conn = on && info != null && info.supplicantState == SupplicantState.COMPLETED
         if (conn && info != null && info.rssi > -127) wifiRssi = info.rssi
-        wifiConnected = conn || (on && cbWifi)
+        val act = runCatching {
+            val n = cm?.activeNetwork
+            n != null && cm?.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }.getOrDefault(false)
+        wifiConnected = conn || act || (on && cbWifi)
         pushWifi()
     }
 
