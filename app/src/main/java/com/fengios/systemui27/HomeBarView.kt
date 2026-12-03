@@ -6,14 +6,20 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.sign
 
-/** Home indicator iOS: garis membulat + gesture (naik = Home, naik-tahan = Recent, geser samping = Kembali). */
+/**
+ * Home indicator iOS. Selalu menganimasikan sentuhan (membesar, mengikuti jari dengan efek karet,
+ * memantul balik). Aksi sistem hanya dijalankan bila canAct() = true.
+ * Naik = Home, naik + tahan = Recent, geser samping = pindah ke app sebelumnya.
+ */
 class HomeBarView(ctx: Context) : View(ctx) {
     private val d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
@@ -26,29 +32,36 @@ class HomeBarView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     var lineW = 134f
         set(v) { field = v; invalidate() }
-    var lift = 0f
-        set(v) { field = v; invalidate() }
-    var press = 0f
-        set(v) { field = v; invalidate() }
-    var hidden = 0f
-        set(v) { field = v; invalidate() }
+
+    private var ox = 0f      // geser horizontal (px)
+    private var oy = 0f      // naik (px)
+    private var press = 0f
+    private var pulse = 0f
+    private var hidden = 0f
 
     var onHome: (() -> Unit)? = null
     var onRecents: (() -> Unit)? = null
-    var onBack: (() -> Unit)? = null
+    var onSwitch: (() -> Unit)? = null
     var onTouch: ((Boolean) -> Unit)? = null
+    var canAct: () -> Boolean = { true }
+    var gHome = true
+    var gRecents = true
+    var gSwitch = true
+    var haptics = true
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private var hideAnim: ValueAnimator? = null
-    private var liftAnim: ValueAnimator? = null
-    private var pressAnim: ValueAnimator? = null
+    private var aOx: ValueAnimator? = null
+    private var aOy: ValueAnimator? = null
+    private var aPress: ValueAnimator? = null
+    private var aPulse: ValueAnimator? = null
     private var isHidden = false
 
     private fun anim(from: Float, to: Float, ms: Long, ip: TimeInterpolator, set: (Float) -> Unit): ValueAnimator =
-        ValueAnimator.ofFloat(from, to).apply {
+        ValueAnimator.ofFloat(0f, 1f).apply {
             duration = ms
             interpolator = ip
-            addUpdateListener { set(it.animatedValue as Float) }
+            addUpdateListener { set(from + (to - from) * (it.animatedValue as Float)) }
             start()
         }
 
@@ -57,22 +70,36 @@ class HomeBarView(ctx: Context) : View(ctx) {
         isHidden = h
         hideAnim?.cancel()
         val to = if (h) 1f else 0f
-        if (!animate) { hidden = to; return }
-        hideAnim = anim(hidden, to, if (h) 300 else 240, DecelerateInterpolator(1.6f)) { hidden = it }
+        if (!animate) { hidden = to; invalidate(); return }
+        hideAnim = anim(hidden, to, if (h) 380 else 420, if (h) DecelerateInterpolator(1.6f) else Spring(0.7f, 15f)) {
+            hidden = it; invalidate()
+        }
+    }
+
+    private fun rubber(x: Float, c: Float): Float = sign(x) * c * (1f - exp(-abs(x) / c))
+
+    private fun tick(kind: Int) {
+        if (haptics) performHapticFeedback(kind)
+    }
+
+    private fun doPulse() {
+        aPulse?.cancel()
+        aPulse = anim(1f, 0f, 520, Spring(0.45f, 14f)) { pulse = it; invalidate() }
     }
 
     override fun onDraw(c: Canvas) {
         if (Color.alpha(bgColor) > 0) {
-            // tambalan kecil penutup pill bawaan Android, hanya seukuran jendela kecil ini
             p.color = bgColor
             val r = height / 2f
             c.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), r, r, p)
         }
-        val s = 1f + 0.06f * press + 0.10f * lift
+        val lift = (abs(oy) / dp(14f)).coerceIn(0f, 1f)
+        val side = (abs(ox) / dp(26f)).coerceIn(0f, 1f)
+        val s = 1f + 0.07f * press + 0.12f * lift + 0.05f * side + 0.10f * pulse
         val lw = dp(lineW) * s
-        val th = dp(thick) * (1f + 0.1f * press)
-        val cx = width / 2f
-        val cy = height - dp(8f) - th / 2 - dp(8f) * lift + dp(26f) * hidden
+        val th = dp(thick) * (1f + 0.18f * press + 0.12f * pulse)
+        val cx = width / 2f + ox
+        val cy = height - dp(8f) - th / 2 - oy + dp(26f) * hidden
         p.color = lineColor
         p.alpha = (255 * (1f - hidden)).toInt().coerceIn(0, 255)
         c.drawRoundRect(cx - lw / 2, cy - th / 2, cx + lw / 2, cy + th / 2, th / 2, th / 2, p)
@@ -83,16 +110,20 @@ class HomeBarView(ctx: Context) : View(ctx) {
     private var ax = 0f
     private var ay = 0f
     private var armed = false
+    private var crossed = false
     private var recentsFired = false
     private val holdRun = Runnable {
         recentsFired = true
-        onRecents?.invoke()
+        doPulse()
+        tick(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS)
+        if (canAct() && gRecents) onRecents?.invoke()
     }
 
     private fun settle() {
-        liftAnim?.cancel(); pressAnim?.cancel()
-        liftAnim = anim(lift, 0f, 340, OvershootInterpolator(2.2f)) { lift = it }
-        pressAnim = anim(press, 0f, 220, DecelerateInterpolator()) { press = it }
+        aOx?.cancel(); aOy?.cancel(); aPress?.cancel()
+        aOx = anim(ox, 0f, 620, Spring(0.5f, 15f)) { ox = it; invalidate() }
+        aOy = anim(oy, 0f, 620, Spring(0.5f, 15f)) { oy = it; invalidate() }
+        aPress = anim(press, 0f, 280, DecelerateInterpolator()) { press = it; invalidate() }
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -100,15 +131,23 @@ class HomeBarView(ctx: Context) : View(ctx) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 x0 = e.rawX; y0 = e.rawY
-                armed = false; recentsFired = false
-                liftAnim?.cancel(); pressAnim?.cancel()
+                armed = false; crossed = false; recentsFired = false
+                aOx?.cancel(); aOy?.cancel(); aPress?.cancel()
                 onTouch?.invoke(true)
-                pressAnim = anim(press, 1f, 140, DecelerateInterpolator()) { press = it }
+                tick(HapticFeedbackConstants.VIRTUAL_KEY)
+                aPress = anim(press, 1f, 380, Spring(0.62f, 16f)) { press = it; invalidate() }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                val dx = e.rawX - x0
                 val dy = y0 - e.rawY
-                lift = (dy / dp(90f)).coerceIn(0f, 1f)
+                ox = rubber(dx, dp(26f))
+                oy = rubber(dy.coerceAtLeast(-dp(6f)), dp(14f))
+                invalidate()
+                if (dy >= trig && !crossed) {
+                    crossed = true
+                    tick(HapticFeedbackConstants.CLOCK_TICK)
+                } else if (dy < trig * 0.7f) crossed = false
                 if (dy >= trig && !recentsFired) {
                     if (!armed) {
                         armed = true; ax = e.rawX; ay = e.rawY
@@ -129,8 +168,15 @@ class HomeBarView(ctx: Context) : View(ctx) {
                 val dy = y0 - e.rawY
                 val dx = e.rawX - x0
                 if (e.actionMasked == MotionEvent.ACTION_UP && !recentsFired) {
-                    if (dy >= trig) onHome?.invoke()
-                    else if (abs(dx) > dp(70f) && abs(dx) > abs(dy)) onBack?.invoke()
+                    if (dy >= trig) {
+                        doPulse()
+                        tick(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.KEYBOARD_TAP)
+                        if (canAct() && gHome) onHome?.invoke()
+                    } else if (abs(dx) > dp(70f) && abs(dx) > abs(dy)) {
+                        doPulse()
+                        tick(HapticFeedbackConstants.KEYBOARD_TAP)
+                        if (canAct() && gSwitch) onSwitch?.invoke()
+                    }
                 }
                 settle()
                 onTouch?.invoke(false)

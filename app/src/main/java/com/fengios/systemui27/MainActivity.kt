@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
+import android.os.Process
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
@@ -61,11 +62,13 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility = f
         root = FrameLayout(this).apply { setBackgroundColor(pal.bg) }
         setContentView(root)
+        if (!Guard.ok(this, true)) { showTamper(); return }
         if (!cfg.b("setupDone", false)) showSetup(0, true) else showSettings()
     }
 
     override fun onResume() {
         super.onResume()
+        if (!tampered && !Guard.ok(this)) { showTamper(); return }
         cfg.sp.registerOnSharedPreferenceChangeListener(prefListener)
         refreshState()
     }
@@ -112,6 +115,42 @@ class MainActivity : Activity() {
         (permRight?.getChildAt(0) as? TextView)?.text = if (permOn()) "Diizinkan" else "Belum"
         (advRight?.getChildAt(0) as? TextView)?.text = if (advOn()) "Diizinkan" else "Belum"
         profileSub?.text = if (on) "Layanan aktif" else "Layanan belum aktif"
+    }
+
+    // ==================================================================== ANTI-MODIFIKASI
+
+    private var tampered = false
+
+    /** Popup ala iOS; aplikasi tidak bisa dipakai sama sekali. */
+    private fun showTamper() {
+        tampered = true
+        stopGreet()
+        root.removeAllViews(); stack.clear()
+        root.setBackgroundColor(Color.BLACK)
+        root.addView(View(this).apply { setBackgroundColor(Color.parseColor("#66000000")) }, FrameLayout.LayoutParams(-1, -1))
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(if (pal.dark) Color.parseColor("#F22C2C2E") else Color.parseColor("#F2F2F2F7"))
+                cornerRadius = dp(28).toFloat()
+            }
+            elevation = dp(24).toFloat()
+        }
+        box.addView(kit.tv(getString(R.string.tamper_title), 17f, pal.label, true).apply {
+            gravity = Gravity.CENTER; setPadding(dp(20), dp(22), dp(20), dp(4))
+        })
+        box.addView(kit.tv(getString(R.string.tamper_msg), 13f, pal.label).apply {
+            gravity = Gravity.CENTER; setPadding(dp(20), dp(4), dp(20), dp(22)); setLineSpacing(0f, 1.1f)
+        })
+        box.addView(View(this).apply { setBackgroundColor(if (pal.dark) Color.parseColor("#55545458") else Color.parseColor("#4D3C3C43")) },
+            LinearLayout.LayoutParams(-1, 1))
+        box.addView(kit.tv(getString(R.string.tamper_ok), 17f, pal.blue, true).apply {
+            gravity = Gravity.CENTER
+            setOnClickListener { finishAffinity(); Process.killProcess(Process.myPid()) }
+        }, LinearLayout.LayoutParams(-1, dp(50)))
+        root.addView(box, FrameLayout.LayoutParams(dp(282), -2, Gravity.CENTER))
+        box.alpha = 0f; box.scaleX = 1.12f; box.scaleY = 1.12f
+        box.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(DecelerateInterpolator(2f)).start()
     }
 
     // ==================================================================== SETUP (ala Setup Assistant iOS)
@@ -343,24 +382,14 @@ class MainActivity : Activity() {
         }
     }
 
-    /** mode 0 = status bar + home indicator, 1 = status bar dengan semua ikon aktif */
-    private fun previewFrame(col: LinearLayout, mode: Int) {
+    /** mode 0 = status bar biasa, 1 = semua ikon aktif; bottom = tampilan bawah (dock + home indicator) */
+    private fun previewFrame(col: LinearLayout, mode: Int, bottom: Boolean = false) {
         pvMode = mode
-        val frame = FrameLayout(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(c("#13307A"), c("#2C7FD8"), c("#6CCBC0"))
-            ).apply { cornerRadius = dp(26).toFloat() }
-            clipToOutline = true
-            outlineProvider = ViewOutlineProvider.BACKGROUND
-        }
-        val sv = StatusBarView(this).apply { statusH = dp(58).toFloat() }
-        applyPreviewState(sv)
-        frame.addView(sv, FrameLayout.LayoutParams(-1, dp(62)))
-        val hb = HomeBarView(this).apply { thick = cfg.lineThick.toFloat(); lineW = cfg.lineW.toFloat(); lineColor = Color.WHITE }
-        frame.addView(hb, FrameLayout.LayoutParams(dp(cfg.lineW + 44), dp(30)).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL })
-        pvStatus = sv; pvHome = hb
-        col.addView(frame, LinearLayout.LayoutParams(-1, dp(170)).apply { setMargins(dp(16), 0, dp(16), dp(4)) })
+        val pp = PhonePreview(this, pal, bottom, cfg)
+        pvStatus = pp.status
+        pvHome = pp.home
+        pp.status?.let { applyPreviewState(it) }
+        col.addView(pp, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), dp(2), dp(16), dp(6)) })
     }
 
     // ==================================================================== HALAMAN UTAMA
@@ -370,7 +399,7 @@ class MainActivity : Activity() {
     private fun mainPage(): View = page("System UI", null) { col ->
         val g0 = kit.group(col)
         val prof = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)) }
-        prof.addView(ImageView(this).apply { setImageResource(R.drawable.ic_launcher) },
+        prof.addView(ImageView(this).apply { setImageResource(R.drawable.ic_app_icon) },
             LinearLayout.LayoutParams(dp(60), dp(60)).apply { rightMargin = dp(16) })
         val pc = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         pc.addView(kit.tv("iOS 27 System UI", 20f, pal.label, true))
@@ -379,7 +408,6 @@ class MainActivity : Activity() {
         prof.addView(pc, LinearLayout.LayoutParams(0, -2, 1f))
         g0.addView(prof)
 
-        kit.header(col, "Pratinjau")
         previewFrame(col, 0)
 
         kit.header(col, "Layanan")
@@ -397,10 +425,17 @@ class MainActivity : Activity() {
         kit.header(col, "Navigation Bar")
         val g3 = kit.group(col)
         kit.row(g3, 2, c("#8E8E93"), "Home Indicator", kit.valueChevron(onOff(cfg.nav)), { push(pageHome()) })
+        kit.row(g3, 14, c("#30B0C7"), "Gesture", kit.valueChevron(""), { push(pageGesture()) })
 
         kit.header(col, "Lainnya")
         val g4 = kit.group(col)
         kit.row(g4, 7, c("#8E8E93"), "Lanjutan", kit.valueChevron(""), { push(pageAdvanced()) })
+        // opsi paling bawah
+        val gc = kit.group(col)
+        (gc.layoutParams as LinearLayout.LayoutParams).topMargin = dp(28)
+        gc.addView(kit.tv(getString(R.string.credit), 13f, pal.sec).apply {
+            gravity = Gravity.CENTER; setPadding(dp(16), dp(15), dp(16), dp(15))
+        }, LinearLayout.LayoutParams(-1, -2))
         refreshState()
     }
 
@@ -520,7 +555,7 @@ class MainActivity : Activity() {
     }
 
     private fun pageHome(): View = page("Home Indicator", "System UI") { col ->
-        previewFrame(col, 0)
+        previewFrame(col, 0, true)
         val g = kit.group(col)
         kit.switchRow(g, 2, c("#8E8E93"), "Home indicator", cfg.nav) { cfg.put("nav", it) }
         kit.header(col, "Garis")
@@ -532,10 +567,33 @@ class MainActivity : Activity() {
         kit.switchRow(g3, 2, c("#8E8E93"), "Sembunyikan di layar utama", cfg.hideOnLauncher) { cfg.put("hideLauncher", it) }
         kit.switchRow(g3, 2, c("#8E8E93"), "Sembunyikan pill bawaan Android", cfg.navCover) { cfg.put("navCover", it) }
         kit.footer(col, "Garis hilang di layar utama dan muncul lagi saat disentuh. Pill bawaan Android ditutup dengan tambalan kecil seukuran garis.")
-        kit.header(col, "Gesture")
+    }
+
+    private fun pageGesture(): View = page("Gesture", "System UI") { col ->
+        previewFrame(col, 0, true)
+        kit.footer(col, "Coba geser garis di pratinjau: ikut jari dengan efek karet lalu memantul balik.")
+        kit.header(col, "Home Indicator")
+        val g = kit.group(col)
+        kit.switchRow(g, 2, c("#8E8E93"), "Usap naik: Home", cfg.gHome) { cfg.put("gHome", it) }
+        kit.switchRow(g, 2, c("#8E8E93"), "Usap naik & tahan: Recent", cfg.gRecents) { cfg.put("gRecents", it) }
+        kit.switchRow(g, 2, c("#8E8E93"), "Usap samping: app sebelumnya", cfg.gSwitch) { cfg.put("gSwitch", it) }
+        kit.header(col, "Pelaksana")
+        val g2 = kit.group(col)
+        kit.segRow(g2, "Mode", listOf("Otomatis", "Sendiri", "Tampilan"), cfg.ownGesture) { cfg.put("ownGesture", it) }
+        kit.footer(col, "Otomatis: aksi dijalankan aplikasi ini hanya bila Android memakai 3 tombol; pada gesture Android, aksinya tetap dari sistem dan garis hanya beranimasi. Sendiri: selalu dari aplikasi ini. Tampilan: tanpa aksi.")
+        kit.header(col, "Umpan balik")
+        val g3 = kit.group(col)
+        kit.switchRow(g3, 5, c("#AF52DE"), "Getaran", cfg.haptic) { cfg.put("haptic", it) }
+        kit.switchRow(g3, 5, c("#AF52DE"), "Animasi saat disentuh", cfg.touchAnim) { cfg.put("touchAnim", it) }
+        kit.footer(col, "Matikan animasi sentuh bila gesture sistem terasa terganggu; garis lalu murni tampilan.")
+        kit.header(col, "Status Bar")
         val g4 = kit.group(col)
-        kit.segRow(g4, "Mode", listOf("Otomatis", "Sendiri", "Tampilan"), cfg.ownGesture) { cfg.put("ownGesture", it) }
-        kit.footer(col, "Otomatis: gesture sendiri hanya dipakai bila Android memakai 3 tombol; pada gesture Android, area sentuh tidak diambil sama sekali. Jendela garis hanya seukuran garis, jadi ikon panah dan keyboard di bar bawah tetap berfungsi.")
+        kit.switchRow(g4, 0, c("#0A84FF"), "Tarik turun dari status bar", cfg.topGesture) { cfg.put("topGesture", it) }
+        kit.footer(col, "Dari kiri atau tengah: Notifikasi. Dari kanan: Pusat Kontrol (Quick Settings). Status bar ikut tertarik lalu memantul.")
+        kit.header(col, "Tepi Layar")
+        val g5 = kit.group(col)
+        kit.segRow(g5, "Usap dari tepi kiri: Kembali", listOf("Otomatis", "Selalu", "Mati"), cfg.edgeBack) { cfg.put("edgeBack", it) }
+        kit.footer(col, "Otomatis: aktif hanya bila Android memakai 3 tombol (gesture Android sudah punya gesture kembali sendiri).")
     }
 
     private fun pageAdvanced(): View = page("Lanjutan", "System UI") { col ->

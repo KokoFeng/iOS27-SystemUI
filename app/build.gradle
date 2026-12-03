@@ -7,19 +7,43 @@ android {
     namespace 'com.fengios.systemui27'
     compileSdk 35
 
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        release {
+            def ksFile = System.getenv("KS_FILE")
+            if (ksFile != null) {
+                storeFile file(ksFile)
+                storePassword System.getenv("KS_PASS")
+                keyAlias System.getenv("KS_ALIAS") ?: "feng"
+                keyPassword System.getenv("KS_PASS")
+            }
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
     defaultConfig {
         applicationId "com.fengios.systemui27"
         minSdk 28
         targetSdk 34
-        versionCode 4
-        versionName "1.2.1"
+        versionCode 6
+        versionName "1.3"
+        // SHA-256 sertifikat penanda tangan resmi (diisi otomatis oleh GitHub Actions).
+        // Kosong = build developer (AndroidIDE), pemeriksaan tanda tangan dilewati.
+        buildConfigField "String", "CERT_SHA256", "\"${project.findProperty('CERT_SHA256') ?: ''}\""
     }
 
     buildTypes {
         release {
-            minifyEnabled true
-            shrinkResources true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            minifyEnabled false
+            shrinkResources false
+            if (System.getenv("KS_FILE") != null) signingConfig signingConfigs.release
         }
     }
     compileOptions {

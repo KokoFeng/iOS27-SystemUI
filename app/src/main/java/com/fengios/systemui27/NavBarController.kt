@@ -44,17 +44,21 @@ class NavBarController(
     private fun navMode() =
         runCatching { Settings.Secure.getInt(svc.contentResolver, "navigation_mode", 2) }.getOrDefault(2)
 
-    private fun touchable(): Boolean = when (cfg.ownGesture) {
+    /** apakah aksi (Home/Recent/pindah app) dijalankan oleh kita */
+    private fun acts(): Boolean = when (cfg.ownGesture) {
         1 -> true
         2 -> false
         else -> navMode() != 2 // otomatis: gesture sendiri hanya bila sistem bukan gesture
     }
 
+    /** jendela menerima sentuhan bila menjalankan aksi atau animasi sentuhan aktif */
+    private fun touchable(): Boolean = acts() || cfg.touchAnim
+
     fun ensure() {
         if (!cfg.nav) { remove(); return }
         val line = dp(cfg.lineW.toFloat())
         widthPx = maxOf(line + dp(44f), dp(170f)).toInt()
-        heightPx = dp(30f).toInt()
+        heightPx = dp(36f).toInt()
         val touch = touchable()
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -75,7 +79,10 @@ class NavBarController(
             val v = HomeBarView(svc)
             v.onHome = { svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
             v.onRecents = { svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS) }
-            v.onBack = { svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }
+            v.onSwitch = {
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+                h.postDelayed({ svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS) }, 170)
+            }
             v.onTouch = { down ->
                 h.removeCallbacks(rehide)
                 if (down) view?.setHidden(false) else h.postDelayed(rehide, 1600)
@@ -89,6 +96,9 @@ class NavBarController(
         view?.let {
             it.thick = cfg.lineThick.toFloat()
             it.lineW = cfg.lineW.toFloat()
+            it.canAct = { acts() }
+            it.gHome = cfg.gHome; it.gRecents = cfg.gRecents; it.gSwitch = cfg.gSwitch
+            it.haptics = cfg.haptic
         }
         runCatching { wm.updateViewLayout(view, p) }
         applyLauncher()

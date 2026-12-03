@@ -56,6 +56,9 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
 
     private var sv: StatusBarView? = null
     private lateinit var nav: NavBarController
+    private lateinit var top: TopGestureController
+    private lateinit var edge: EdgeBackController
+    private var statusPx = 0
     private var slp: WindowManager.LayoutParams? = null
 
     // ---- state ----
@@ -110,8 +113,11 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     override fun onServiceConnected() {
         super.onServiceConnected()
         cfg = Cfg(this)
+        if (!Guard.ok(this, true)) { disableSelf(); return }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         nav = NavBarController(this, cfg, wm)
+        top = TopGestureController(this, cfg, wm) { sv }
+        edge = EdgeBackController(this, cfg, wm)
         refreshHomePkgs()
         registerRcv()
         registerNet()
@@ -152,6 +158,8 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         unregisterTel()
         sv?.let { runCatching { wm.removeView(it) } }
         if (::nav.isInitialized) nav.remove()
+        if (::top.isInitialized) top.remove()
+        if (::edge.isInitialized) edge.remove()
         sv = null
         if (::cfg.isInitialized) restoreStock()
         super.onDestroy()
@@ -174,6 +182,8 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         if (!::cfg.isInitialized) return
         ensureStatus()
         nav.ensure()
+        top.ensure(cfg.topGesture && cfg.status && sv != null && !(land && cfg.hideLandscape), statusPx)
+        edge.ensure(edgeEnabled())
         pushAll()
         applyColors(false)
         updateLauncherState()
@@ -199,6 +209,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         }
         val sys = sysDim("status_bar_height", dpi(24))
         val sh = if (land) minOf(sys, dpi(28)) else sys
+        statusPx = sh
         val glass = cfg.bgMode == 2 && Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled
         val wh = if (cfg.island && !land && !glass) maxOf(sh, dpi(cfg.islandTop + cfg.islandH + 10)) else sh
 
@@ -228,6 +239,12 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         sv?.statusH = sh.toFloat()
         sv?.visibility = if (land && cfg.hideLandscape) View.INVISIBLE else View.VISIBLE
         runCatching { wm.updateViewLayout(sv, lp) }
+    }
+
+    private fun edgeEnabled(): Boolean = when (cfg.edgeBack) {
+        1 -> true
+        2 -> false
+        else -> runCatching { Settings.Secure.getInt(contentResolver, "navigation_mode", 2) }.getOrDefault(2) != 2
     }
 
     private fun refreshHomePkgs() {
@@ -313,6 +330,11 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private val sampleRun = Runnable { sample() }
     private val ticker = object : Runnable {
         override fun run() {
+            if (!Guard.ok(this@IosSystemService)) {
+                nav.remove(); top.remove(); edge.remove()
+                sv?.let { runCatching { wm.removeView(it) } }; sv = null
+                disableSelf(); return
+            }
             if (screenOn) { sample(); refreshIndicators(); refreshWifi() }
             h.postDelayed(this, 3000)
         }

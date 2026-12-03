@@ -59,4 +59,15 @@ class Cfg(ctx: Context) {
     // animasi
     val anim get() = b("anim", true)
     val chargeAnim get() = b("chargeAnim", true)
+
+    // gesture
+    val gHome get() = b("gHome", true)
+    val gRecents get() = b("gRecents", true)
+    val gSwitch get() = b("gSwitch", true)
+    val haptic get() = b("haptic", true)
+    val touchAnim get() = b("touchAnim", true)
+    val topGesture get() = b("topGesture", true)
+
+    /** 0 = otomatis (hanya bila sistem bukan gesture), 1 = selalu, 2 = mati */
+    val edgeBack get() = i("edgeBack", 0)
 }

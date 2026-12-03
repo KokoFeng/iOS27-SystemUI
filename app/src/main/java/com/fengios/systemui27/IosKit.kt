@@ -268,6 +268,13 @@ class GlyphView(ctx: Context, private val kind: Int) : View(ctx) {
                 f.textSize = w * 0.27f; f.textAlign = Paint.Align.CENTER; f.typeface = Typeface.DEFAULT_BOLD
                 c.drawText("VPN", 0.5f * w, 0.5f * h + w * 0.095f, f)
             }
+            14 -> { // gesture: garis + panah naik
+                rr(0.30f, 0.74f, 0.70f, 0.79f, 0.03f, f)
+                val pth = Path()
+                pth.moveTo(0.5f * w, 0.62f * h); pth.lineTo(0.5f * w, 0.24f * h)
+                pth.moveTo(0.36f * w, 0.38f * h); pth.lineTo(0.5f * w, 0.24f * h); pth.lineTo(0.64f * w, 0.38f * h)
+                c.drawPath(pth, s)
+            }
             else -> for (i in 0..2) c.drawCircle((0.3f + i * 0.2f) * w, 0.5f * h, w * 0.06f, f)
         }
     }

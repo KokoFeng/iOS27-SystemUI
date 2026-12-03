@@ -2,4 +2,8 @@
 <resources>
     <string name="app_name">iOS 27 System UI</string>
     <string name="svc_desc">Menampilkan status bar dan home indicator bergaya iOS 27 di atas aplikasi lain. Layar dibaca hanya untuk mendeteksi warna latar agar ikon otomatis terang/gelap.</string>
+    <string name="credit">This app was made by Feng iOS on Droid</string>
+    <string name="tamper_title">Modified App</string>
+    <string name="tamper_msg">This app has been modified. Install the official app to use it.</string>
+    <string name="tamper_ok">OK</string>
 </resources>

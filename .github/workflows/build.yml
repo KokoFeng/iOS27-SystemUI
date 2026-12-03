@@ -15,8 +15,35 @@ jobs:
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: 8.9
-      - run: gradle assembleDebug --no-daemon
+
+      # Kunci tanda tangan resmi dibuat sekali di GitHub dan disimpan di cache (tidak pernah keluar dari GitHub).
+      - name: Restore signing key
+        id: ks
+        uses: actions/cache@v4
+        with:
+          path: signing
+          key: feng-signing-key-v1
+      - name: Create signing key (first run only)
+        if: steps.ks.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p signing
+          openssl rand -hex 16 > signing/pass.txt
+          keytool -genkeypair -keystore signing/release.jks -storepass "$(cat signing/pass.txt)" -keypass "$(cat signing/pass.txt)" -alias feng -keyalg RSA -keysize 2048 -validity 36500 -dname "CN=Feng iOS on Droid, O=Feng iOS on Droid, C=ID"
+      - name: Read certificate hash
+        id: cert
+        run: |
+          P="$(cat signing/pass.txt)"
+          echo "::add-mask::$P"
+          H=$(keytool -list -v -keystore signing/release.jks -storepass "$P" -alias feng | grep "SHA256:" | head -1 | sed 's/.*SHA256: *//' | tr -d ':' | tr 'A-F' 'a-f')
+          echo "hash=$H" >> "$GITHUB_OUTPUT"
+          echo "KS_PASS=$P" >> "$GITHUB_ENV"
+          echo "KS_FILE=$GITHUB_WORKSPACE/signing/release.jks" >> "$GITHUB_ENV"
+          echo "KS_ALIAS=feng" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        run: gradle assembleRelease --no-daemon -PCERT_SHA256=${{ steps.cert.outputs.hash }}
+
       - uses: actions/upload-artifact@v4
         with:
-          name: iOS27-SystemUI-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: iOS27-SystemUI
+          path: app/build/outputs/apk/release/*.apk

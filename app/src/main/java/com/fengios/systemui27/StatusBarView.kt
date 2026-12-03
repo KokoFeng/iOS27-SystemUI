@@ -103,6 +103,21 @@ class StatusBarView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    /** tarikan jari dari gesture status bar (px); kembali dengan pegas */
+    var pull = 0f
+        set(v) { field = v; invalidate() }
+    private var pullAnim: ValueAnimator? = null
+
+    fun pullBy(px: Float) {
+        pullAnim?.cancel()
+        pull = px
+    }
+
+    fun springBack() {
+        pullAnim?.cancel()
+        pullAnim = run(pull, 0f, 600, Spring(0.5f, 15f)) { pull = it }
+    }
+
     /** Ulang animasi masuk (status bar turun dengan pegas). */
     fun replayEnter() {
         enterT = 0f
@@ -362,7 +377,7 @@ class StatusBarView(ctx: Context) : View(ctx) {
             c.drawRect(0f, 0f, w, statusH, p)
         }
         c.save()
-        c.translate(0f, -dp(22f) * (1f - ent))
+        c.translate(0f, -dp(22f) * (1f - ent) + pull)
         drawContent(c, w)
         c.restore()
         if (layer) c.restore()
