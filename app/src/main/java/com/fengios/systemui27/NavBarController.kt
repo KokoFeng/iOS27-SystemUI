@@ -44,12 +44,12 @@ class NavBarController(
     private fun navMode() =
         runCatching { Settings.Secure.getInt(svc.contentResolver, "navigation_mode", 2) }.getOrDefault(2)
 
-    /** apakah aksi (Home/Recent/pindah app) dijalankan oleh kita */
-    private fun acts(): Boolean = when (cfg.ownGesture) {
-        1 -> true
-        2 -> false
-        else -> navMode() != 2 // otomatis: gesture sendiri hanya bila sistem bukan gesture
-    }
+    /**
+     * apakah aksi (Home/Recent/pindah app) dijalankan oleh kita.
+     * Otomatis = aktif juga pada gesture Android: jendela garis menerima sentuhan (untuk animasi) sehingga
+     * gesture sistem di area itu tidak sampai ke sistem; karena itu aksinya harus kita jalankan sendiri.
+     */
+    private fun acts(): Boolean = cfg.ownGesture != 2
 
     /** jendela menerima sentuhan bila menjalankan aksi atau animasi sentuhan aktif */
     private fun touchable(): Boolean = acts() || cfg.touchAnim

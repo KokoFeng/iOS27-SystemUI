@@ -39,7 +39,7 @@ class TopGestureController(
                 MotionEvent.ACTION_MOVE -> {
                     val dy = e.rawY - y0
                     onMoveY?.invoke(dy)
-                    if (!fired && dy > 38f * d && abs(e.rawX - x0) < dy * 1.2f) {
+                    if (!fired && dy > 20f * d && abs(e.rawX - x0) < dy * 1.6f) {
                         fired = true
                         onTrigger?.invoke(x0 > resources.displayMetrics.widthPixels * 0.62f)
                     }

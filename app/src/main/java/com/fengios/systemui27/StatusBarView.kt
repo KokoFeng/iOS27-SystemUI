@@ -384,6 +384,9 @@ class StatusBarView(ctx: Context) : View(ctx) {
         if (busy) postInvalidateOnAnimation()
     }
 
+    /** lebar tambahan island saat mengembang (total, kedua sisi) */
+    private fun islandExt(w: Float, iW: Float) = minOf(dp(124f), (w - iW) * 0.5f - dp(12f))
+
     private fun drawContent(c: Canvas, w: Float) {
         val showIsland = island && !landscape
         val iTop = dp(islandTop)
@@ -392,8 +395,14 @@ class StatusBarView(ctx: Context) : View(ctx) {
         val cy = (if (showIsland) iTop + iH / 2 else statusH / 2) + dp(rowDy)
         val iL = (w - iW) / 2
         val iR = iL + iW
-        val leftEnd = if (showIsland) iL else w * 0.38f
-        val rightStart = if (showIsland) iR else w * 0.62f
+        // Tepi island saat ini (mengikuti animasi pegas `expand` secara real-time):
+        // area jam di kiri dan ikon di kanan ikut menyempit/melebar, jadi elemen bergeser mulus.
+        val eNow = if (showIsland) expand.coerceAtLeast(0f) else 0f
+        val shift = islandExt(w, iW) * eNow / 2f
+        val leftEnd0 = if (showIsland) iL else w * 0.38f
+        val rightStart0 = if (showIsland) iR else w * 0.62f
+        val leftEnd = leftEnd0 - shift
+        val rightStart = rightStart0 + shift
 
         if (showIsland) drawIsland(c, w, iTop, iH, iW, iL, iR)
 
@@ -410,8 +419,12 @@ class StatusBarView(ctx: Context) : View(ctx) {
         val lw = floatArrayOf(bellW, moonW, locW)
         var ltotal = tw
         for (i in 0..2) ltotal += (lw[i] + (if (showTime || ltotal > 0f) gap else 0f)) * pres[i].coerceIn(0f, 1f)
+        val lcx0 = (if (landscape) dp(28f) + ltotal / 2 else leftEnd0 / 2) + dp(timeDx)
         val lcx = (if (landscape) dp(28f) + ltotal / 2 else leftEnd / 2) + dp(timeDx)
-        var lx = lcx - ltotal / 2
+        val lx0 = lcx0 - ltotal / 2
+        // geser mengikuti island, tapi tidak keluar dari tepi layar
+        var lx = maxOf(lcx - ltotal / 2, minOf(lx0, dp(8f)))
+        val lxStart = lx
 
         if (showTime) {
             tp.color = iconColor
@@ -433,7 +446,7 @@ class StatusBarView(ctx: Context) : View(ctx) {
         for (i in 0..2) {
             val f = pres[i].coerceIn(0f, 1f)
             if (f <= 0f) continue
-            val pad = if (showTime || lx > lcx - ltotal / 2 + 0.5f) gap * f else 0f
+            val pad = if (showTime || lx > lxStart + 0.5f) gap * f else 0f
             lx += pad
             val cxm = lx + lw[i] * f / 2
             val top = cy - hh / 2
@@ -495,8 +508,10 @@ class StatusBarView(ctx: Context) : View(ctx) {
         total += (airW + gap) * cl(3)
         total += (wifiW + gap) * cl(6)
         total += (netW + gap) * cl(7)
+        val cx0 = (if (landscape) w - dp(28f) - total / 2 else (rightStart0 + w) / 2) + dp(iconsDx)
         val cx = (if (landscape) w - dp(28f) - total / 2 else (rightStart + w) / 2) + dp(iconsDx)
-        var x = cx - total / 2
+        // geser mengikuti island, tapi tidak keluar dari tepi layar
+        var x = minOf(cx - total / 2, maxOf(cx0 - total / 2, w - dp(8f) - total))
 
         // bluetooth
         if (cl(4) > 0f) {
@@ -578,7 +593,7 @@ class StatusBarView(ctx: Context) : View(ctx) {
 
     private fun drawIsland(c: Canvas, w: Float, iTop: Float, iH: Float, iW: Float, iL: Float, iR: Float) {
         val e = expand
-        val ext = minOf(dp(124f), (w - iW) * 0.5f - dp(12f))
+        val ext = islandExt(w, iW)
         val cw = iW + ext * e
         val ch = iH + dp(1.5f) * e
         val l = (w - cw) / 2

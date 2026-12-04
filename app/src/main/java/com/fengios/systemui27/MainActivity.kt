@@ -580,7 +580,7 @@ class MainActivity : Activity() {
         kit.header(col, "Pelaksana")
         val g2 = kit.group(col)
         kit.segRow(g2, "Mode", listOf("Otomatis", "Sendiri", "Tampilan"), cfg.ownGesture) { cfg.put("ownGesture", it) }
-        kit.footer(col, "Otomatis: aksi dijalankan aplikasi ini hanya bila Android memakai 3 tombol; pada gesture Android, aksinya tetap dari sistem dan garis hanya beranimasi. Sendiri: selalu dari aplikasi ini. Tampilan: tanpa aksi.")
+        kit.footer(col, "Otomatis dan Sendiri: aksi (Home, Recent, pindah app) dijalankan aplikasi ini, jadi swipe pada garis berfungsi di semua mode navigasi Android. Tampilan: garis hanya beranimasi, tanpa aksi.")
         kit.header(col, "Umpan balik")
         val g3 = kit.group(col)
         kit.switchRow(g3, 5, c("#AF52DE"), "Getaran", cfg.haptic) { cfg.put("haptic", it) }
