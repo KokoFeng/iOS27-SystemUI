@@ -63,6 +63,9 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
 
     // ---- state ----
     private var curPkg = ""
+    private lateinit var islandTouch: IslandTouchController
+    private var baseWh = 0
+    private var glassMode = false
     private var homePkgs: Set<String> = emptySet()
     private var topColor = Color.BLACK
     private var botColor = Color.BLACK
@@ -118,6 +121,9 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         nav = NavBarController(this, cfg, wm)
         top = TopGestureController(this, cfg, wm) { sv }
         edge = EdgeBackController(this, cfg, wm)
+        islandTouch = IslandTouchController(this, wm)
+        IslandBus.cfg = cfg
+        IslandSources.startVoiceWatch(this)
         refreshHomePkgs()
         registerRcv()
         registerNet()
@@ -136,6 +142,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         if (p == "com.android.systemui" || p == packageName || cn.startsWith("android.widget.")) return
         if (p.contains("inputmethod") || p.contains("keyboard")) return
         curPkg = p
+        IslandBus.fgPkg = p
         if (homePkgs.isEmpty()) refreshHomePkgs()
         updateLauncherState()
         h.removeCallbacks(sampleRun)
@@ -156,6 +163,9 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         runCatching { netCb?.let { cm?.unregisterNetworkCallback(it) } }
         runCatching { vpnCb?.let { cm?.unregisterNetworkCallback(it) } }
         unregisterTel()
+        IslandSources.stopVoiceWatch(this)
+        IslandBus.engine = null
+        if (::islandTouch.isInitialized) islandTouch.remove()
         sv?.let { runCatching { wm.removeView(it) } }
         if (::nav.isInitialized) nav.remove()
         if (::top.isInitialized) top.remove()
@@ -172,6 +182,23 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     override fun onSharedPreferenceChanged(sp: SharedPreferences, key: String?) {
         if (key == "permTick") { unregisterTel(); registerTel() }
         if (key == "testTick") { h.post { sv?.playCharge(batPct) }; return }
+        if (key == "demoIsland") {
+            val t = cfg.sp.getString("demoIsland", "")?.substringBefore(':').orEmpty()
+            val type = IslandType.values().firstOrNull { it.key == t }
+            if (type != null) h.post {
+                val v = sv ?: return@post
+                if (type == IslandType.CHARGE) v.playCharge(batPct) else IslandSources.demo(this, v.isl, type)
+            }
+            return
+        }
+        if (key != null && key.startsWith("isl_")) {
+            h.post {
+                val e = sv?.isl ?: return@post
+                e.acts.map { it.type }.filter { !IslandBus.on(it) }.forEach { e.end(it) }
+                IslandSources.resync(this)
+            }
+            return
+        }
         h.removeCallbacks(applyRun)
         h.postDelayed(applyRun, 80)
     }
@@ -205,6 +232,8 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         if (!cfg.status) {
             sv?.let { runCatching { wm.removeView(it) } }
             sv = null; slp = null
+            IslandBus.engine = null
+            if (::islandTouch.isInitialized) islandTouch.remove()
             return
         }
         val sys = sysDim("status_bar_height", dpi(24))
@@ -212,6 +241,8 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         statusPx = sh
         val glass = cfg.bgMode == 2 && Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled
         val wh = if (cfg.island && !land && !glass) maxOf(sh, dpi(cfg.islandTop + cfg.islandH + 10)) else sh
+        baseWh = wh
+        glassMode = glass
 
         var lp = slp
         if (sv == null || lp == null) {
@@ -227,9 +258,15 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
             val v = StatusBarView(this)
             sv = v
             wm.addView(v, lp)
+            v.isl.onNeedH = { resizeStatus() }
+            v.isl.onTouchRect = { r -> islandTouch.update(r) }
+            islandTouch.engine = v.isl
+            IslandBus.engine = v.isl
+            h.post { IslandSources.resync(this) }
         }
-        lp.height = wh
-        if (glass) {
+        val needH = sv?.isl?.needH ?: 0
+        lp.height = maxOf(wh, needH)
+        if (glass && lp.height == wh) {
             lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
             if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 28
         } else {
@@ -239,6 +276,23 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         sv?.statusH = sh.toFloat()
         sv?.visibility = if (land && cfg.hideLandscape) View.INVISIBLE else View.VISIBLE
         runCatching { wm.updateViewLayout(sv, lp) }
+    }
+
+    /** jendela status bar membesar saat island melebar ke bawah (expanded) lalu kembali ke tinggi normal */
+    private fun resizeStatus() {
+        val lp = slp ?: return
+        val v = sv ?: return
+        val newH = maxOf(baseWh, v.isl.needH)
+        if (lp.height == newH) return
+        lp.height = newH
+        if (glassMode && newH == baseWh) {
+            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 28
+        } else {
+            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
+        }
+        runCatching { wm.updateViewLayout(v, lp) }
     }
 
     private fun edgeEnabled(): Boolean = when (cfg.edgeBack) {
@@ -451,8 +505,18 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         val r = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
                 when (i.action) {
-                    Intent.ACTION_SCREEN_ON -> { screenOn = true; sample() }
-                    Intent.ACTION_SCREEN_OFF -> screenOn = false
+                    Intent.ACTION_SCREEN_ON -> { screenOn = true; IslandBus.screenOn = true; sample() }
+                    Intent.ACTION_SCREEN_OFF -> { screenOn = false; IslandBus.screenOn = false }
+                    AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+                        IslandSources.ringer((getSystemService(AUDIO_SERVICE) as AudioManager).ringerMode)
+                        refreshWifi(); refreshIndicators()
+                    }
+                    "android.bluetooth.device.action.ACL_CONNECTED" -> {
+                        val dev = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE, android.bluetooth.BluetoothDevice::class.java)
+                        else @Suppress("DEPRECATION") i.getParcelableExtra<android.bluetooth.BluetoothDevice>(android.bluetooth.BluetoothDevice.EXTRA_DEVICE)
+                        IslandSources.headset(this@IosSystemService, dev)
+                        refreshWifi(); refreshIndicators()
+                    }
                     Intent.ACTION_BATTERY_CHANGED -> battery(i)
                     WifiManager.RSSI_CHANGED_ACTION -> {
                         wifiRssi = i.getIntExtra(WifiManager.EXTRA_NEW_RSSI, wifiRssi)
@@ -615,11 +679,13 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         } else {
             val l = object : PhoneStateListener() {
                 override fun onSignalStrengthsChanged(s: SignalStrength) { setSig(slot, s.level) }
+                @Suppress("OVERRIDE_DEPRECATION")
+                override fun onCallStateChanged(state: Int, phoneNumber: String?) { IslandSources.phoneState(this@IosSystemService, state) }
                 override fun onDataConnectionStateChanged(state: Int, networkType: Int) {
                     if (isData) { baseType = if (state == TelephonyManager.DATA_CONNECTED) networkType else 0; netT = label(); pushNet() }
                 }
             }
-            t.listen(l, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or PhoneStateListener.LISTEN_DATA_CONNECTION_STATE)
+            t.listen(l, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or PhoneStateListener.LISTEN_DATA_CONNECTION_STATE or PhoneStateListener.LISTEN_CALL_STATE)
             telRegs.add(Pair(t, l))
         }
     }
@@ -642,7 +708,12 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private inner class TelCb(val slot: Int, val isData: Boolean) : TelephonyCallback(),
         TelephonyCallback.SignalStrengthsListener,
         TelephonyCallback.DataConnectionStateListener,
-        TelephonyCallback.DisplayInfoListener {
+        TelephonyCallback.DisplayInfoListener,
+        TelephonyCallback.CallStateListener {
+        override fun onCallStateChanged(state: Int) {
+            IslandSources.phoneState(this@IosSystemService, state)
+        }
+
         override fun onSignalStrengthsChanged(signalStrength: SignalStrength) {
             setSig(slot, signalStrength.level)
         }

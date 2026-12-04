@@ -15,6 +15,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.os.SystemClock
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.cos
@@ -178,19 +179,10 @@ class StatusBarView(ctx: Context) : View(ctx) {
         return if (target(i)) appear.getInterpolation(p) else p * p * (3f - 2f * p)
     }
 
-    // ---- animasi island ----
-    var expand = 0f
-        set(v) { field = v; invalidate() }
-    private var islandPct = 100
-    private var islandFill = 0f
-    private var islandRed = false
-    private var expandAnim: ValueAnimator? = null
-    private var fillAnim: ValueAnimator? = null
-
-    private val collapseRun = Runnable {
-        expandAnim?.cancel()
-        expandAnim = run(expand, 0f, 520, Spring(0.9f, 18f)) { expand = it }
-    }
+    // ---- Dynamic Island (semua aktivitas, termasuk pengisian daya) ----
+    val isl = IslandEngine(this, resources.let {
+        try { it.getFont(R.font.inter_semibold) } catch (_: Throwable) { Typeface.create("sans-serif-medium", Typeface.BOLD) }
+    })
 
     private fun run(from: Float, to: Float, ms: Long, ip: TimeInterpolator, set: (Float) -> Unit): ValueAnimator =
         ValueAnimator.ofFloat(0f, 1f).apply {
@@ -202,22 +194,40 @@ class StatusBarView(ctx: Context) : View(ctx) {
 
     /** Animasi "mengisi daya": island melebar (pegas), persen di kiri, baterai hijau/merah terisi di kanan. */
     fun playCharge(pct: Int) {
-        islandPct = pct
-        islandRed = pct <= 20
-        islandFill = 0f
-        removeCallbacks(collapseRun)
-        expandAnim?.cancel(); fillAnim?.cancel()
-        expandAnim = run(expand, 1f, 800, Spring(0.62f, 16f)) { expand = it }
-        fillAnim = run(0f, pct.coerceIn(0, 100) / 100f, 750, DecelerateInterpolator(1.6f)) {
-            islandFill = it; invalidate()
-        }.also { it.startDelay = 220 }
-        postDelayed(collapseRun, 3000)
+        val a = isl.obtain(IslandType.CHARGE)
+        a.src = "sys"; a.pct = pct; a.red = pct <= 20; a.exp = false
+        a.endAt = SystemClock.uptimeMillis() + 3000L
+        isl.commit(a, true)
     }
 
-    override fun onDetachedFromWindow() {
-        removeCallbacks(collapseRun)
-        expandAnim?.cancel(); fillAnim?.cancel()
-        super.onDetachedFromWindow()
+    init {
+        // isi aktivitas "pengisian daya": persen di kiri, baterai terisi di kanan (tampilan sama seperti sebelumnya)
+        isl.chargeDraw = { c, a, l, r, cy, al, sc ->
+            val w = width.toFloat()
+            val iW = dp(islandW)
+            val iL = (w - iW) / 2
+            val iR = iL + iW
+            val lcx = (l + iL) / 2
+            tp.textSize = dp(timeSize) * 0.86f
+            tp.color = Color.WHITE; tp.alpha = (255 * al).toInt()
+            val fm = tp.fontMetrics
+            c.save(); c.scale(sc, sc, lcx, cy)
+            c.drawText("${a.pct}%", lcx, cy - (fm.ascent + fm.descent) / 2, tp)
+            c.restore()
+            tp.alpha = 255
+
+            val tt = ((SystemClock.uptimeMillis() - a.startedAt - 220L) / 750f).coerceIn(0f, 1f)
+            val fill = a.pct.coerceIn(0, 100) / 100f * (1f - Math.pow((1f - tt).toDouble(), 3.2).toFloat())
+            val bh = dp(15f)
+            val bw = bh * 97f / 45f
+            val rcx = (iR + r) / 2
+            c.save(); c.scale(sc, sc, rcx, cy)
+            drawBattery(
+                c, rcx - bw / 2, cy, bh, a.pct, true, false, Color.WHITE, false,
+                frac = fill, fillOverride = if (a.red) red else green, boltOverlay = true, a = (255 * al).toInt()
+            )
+            c.restore()
+        }
     }
 
     // ---- cat & aset ----
@@ -395,16 +405,19 @@ class StatusBarView(ctx: Context) : View(ctx) {
         val cy = (if (showIsland) iTop + iH / 2 else statusH / 2) + dp(rowDy)
         val iL = (w - iW) / 2
         val iR = iL + iW
-        // Tepi island saat ini (mengikuti animasi pegas `expand` secara real-time):
-        // area jam di kiri dan ikon di kanan ikut menyempit/melebar, jadi elemen bergeser mulus.
-        val eNow = if (showIsland) expand.coerceAtLeast(0f) else 0f
-        val shift = islandExt(w, iW) * eNow / 2f
+        // Island (semua aktivitas) digambar dulu; tepinya yang sedang beranimasi (pegas) dipakai agar
+        // jam di kiri dan ikon di kanan ikut bergeser sinkron, real-time.
+        if (showIsland) isl.draw(c, w, iTop, iH, iW)
+        val shiftL = if (showIsland) max(0f, (isl.curW - iW) / 2f) else 0f
+        val shiftR = if (showIsland) shiftL + isl.sideExtra else 0f
         val leftEnd0 = if (showIsland) iL else w * 0.38f
         val rightStart0 = if (showIsland) iR else w * 0.62f
-        val leftEnd = leftEnd0 - shift
-        val rightStart = rightStart0 + shift
-
-        if (showIsland) drawIsland(c, w, iTop, iH, iW, iL, iR)
+        val leftEnd = leftEnd0 - shiftL
+        val rightStart = rightStart0 + shiftR
+        // saat island membuka lebar (expanded) elemen status bar memudar
+        val fade = if (showIsland) isl.elementFade else 1f
+        val fadeLayer = fade < 0.995f
+        if (fadeLayer) c.saveLayerAlpha(0f, 0f, w, statusH + dp(4f), (255 * fade.coerceIn(0f, 1f)).toInt())
 
         val hh = dp(15f) * iconScale
         val gap = dp(iconGap)
@@ -589,40 +602,6 @@ class StatusBarView(ctx: Context) : View(ctx) {
             x += pctW
         }
         drawBattery(c, x, cy, hh, battery, charging, powerSave, iconColor, percentInside, frac = shownPct.coerceIn(0f, 100f) / 100f)
-    }
-
-    private fun drawIsland(c: Canvas, w: Float, iTop: Float, iH: Float, iW: Float, iL: Float, iR: Float) {
-        val e = expand
-        val ext = islandExt(w, iW)
-        val cw = iW + ext * e
-        val ch = iH + dp(1.5f) * e
-        val l = (w - cw) / 2
-        val t = iTop - dp(0.75f) * e
-        p.color = Color.BLACK; p.alpha = 255
-        c.drawRoundRect(l, t, l + cw, t + ch, ch / 2, ch / 2, p)
-        val a = ((e - 0.45f) / 0.55f).coerceIn(0f, 1f)
-        if (a <= 0f) return
-        val al = (255 * a).toInt()
-        val sc = 0.78f + 0.22f * a
-        val cy = t + ch / 2
-
-        val lcx = (l + iL) / 2
-        tp.textSize = dp(timeSize) * 0.86f
-        tp.color = Color.WHITE; tp.alpha = al
-        val fm = tp.fontMetrics
-        c.save(); c.scale(sc, sc, lcx, cy)
-        c.drawText("$islandPct%", lcx, cy - (fm.ascent + fm.descent) / 2, tp)
-        c.restore()
-        tp.alpha = 255
-
-        val bh = dp(15f)
-        val bw = bh * 97f / 45f
-        val rcx = (iR + l + cw) / 2
-        c.save(); c.scale(sc, sc, rcx, cy)
-        drawBattery(
-            c, rcx - bw / 2, cy, bh, islandPct, true, false, Color.WHITE, false,
-            frac = islandFill, fillOverride = if (islandRed) red else green, boltOverlay = true, a = al
-        )
-        c.restore()
+        if (fadeLayer) c.restore()
     }
 }

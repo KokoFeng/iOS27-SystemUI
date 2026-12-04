@@ -34,8 +34,12 @@ class PhonePreview(ctx: Context, private val pal: Pal, private val isBottom: Boo
     init {
         addView(phone, LayoutParams(dp(DW).toInt(), dp(DH).toInt()))
         if (!isBottom) {
-            status = StatusBarView(ctx).apply { statusH = dp(62f) }
-            phone.addView(status, LayoutParams(dp(390f).toInt(), dp(62f).toInt()).apply { leftMargin = dp(10f).toInt(); topMargin = dp(10f).toInt() })
+            status = StatusBarView(ctx).apply {
+                statusH = dp(62f)
+                isl.local = true
+                setOnTouchListener { _, ev -> isl.touch(ev) }
+            }
+            phone.addView(status, LayoutParams(dp(390f).toInt(), dp(200f).toInt()).apply { leftMargin = dp(10f).toInt(); topMargin = dp(10f).toInt() })
             home = null
         } else {
             status = null

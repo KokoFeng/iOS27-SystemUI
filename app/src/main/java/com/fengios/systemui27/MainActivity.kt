@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Process
 import android.os.Looper
+import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -35,6 +36,7 @@ class MainActivity : Activity() {
     private var setupStatus: TextView? = null
     private var accRight: LinearLayout? = null
     private var permRight: LinearLayout? = null
+    private var notifRight: LinearLayout? = null
     private var advRight: LinearLayout? = null
     private var profileSub: TextView? = null
     private var pvStatus: StatusBarView? = null
@@ -103,6 +105,7 @@ class MainActivity : Activity() {
     }
 
     private fun permOn() = checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+    private fun notifOn() = (Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: "").contains(packageName)
     private fun advOn() = checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
 
     private fun refreshState() {
@@ -114,6 +117,7 @@ class MainActivity : Activity() {
         (accRight?.getChildAt(0) as? TextView)?.text = if (on) "Aktif" else "Mati"
         (permRight?.getChildAt(0) as? TextView)?.text = if (permOn()) "Diizinkan" else "Belum"
         (advRight?.getChildAt(0) as? TextView)?.text = if (advOn()) "Diizinkan" else "Belum"
+        (notifRight?.getChildAt(0) as? TextView)?.text = if (notifOn()) "Aktif" else "Belum"
         profileSub?.text = if (on) "Layanan aktif" else "Layanan belum aktif"
     }
 
@@ -531,12 +535,52 @@ class MainActivity : Activity() {
         previewFrame(col, 0)
         val g = kit.group(col)
         kit.switchRow(g, 1, c("#3A3A3C"), "Dynamic Island", cfg.island) { cfg.put("island", it) }
+        kit.row(g, 5, c("#FF9F0A"), "Aktivitas Island", kit.valueChevron(""), { push(pageIslandActs()) })
         kit.header(col, "Bentuk")
         val g2 = kit.group(col)
         kit.sliderRow(g2, "Lebar", 80, 200, cfg.islandW, "") { cfg.put("islandW", it) }
         kit.sliderRow(g2, "Tinggi", 24, 50, cfg.islandH, "") { cfg.put("islandH", it) }
         kit.sliderRow(g2, "Jarak dari atas", 0, 30, cfg.islandTop, "") { cfg.put("islandTop", it) }
         kit.footer(col, "Pil hitam di tengah atas. Sesuaikan agar pas menutup kamera depan HP kamu.")
+    }
+
+    private fun pageIslandActs(): View = page("Aktivitas Island", "Dynamic Island") { col ->
+        previewFrame(col, 0)
+        val g = kit.group(col)
+        kit.switchRow(g, 1, c("#3A3A3C"), "Aktivitas Dynamic Island", cfg.b("isl_all", true)) { cfg.put("isl_all", it) }
+        kit.footer(col, "Ketuk island untuk membuka (expanded), tahan lama untuk membuka, geser ke atas untuk menutup. Dua aktivitas sekaligus: yang kedua muncul sebagai gelembung kecil di kanan; ketuk gelembung untuk menukar.")
+
+        kit.header(col, "Jenis aktivitas")
+        val g2 = kit.group(col)
+        for (t in IslandType.values()) {
+            kit.switchRow(g2, 5, c("#AF52DE"), t.label, cfg.b("isl_" + t.key, true)) { cfg.put("isl_" + t.key, it) }
+        }
+
+        kit.header(col, "Akses data")
+        val g3 = kit.group(col)
+        notifRight = kit.valueChevron("")
+        kit.row(g3, 4, c("#FF3B30"), "Akses Notifikasi", notifRight, {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        })
+        kit.row(g3, 6, c("#34C759"), "Izin Jawab Panggilan", kit.valueChevron(""), {
+            requestPermissions(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS), 2)
+        })
+        if (Build.VERSION.SDK_INT >= 31) {
+            kit.row(g3, 6, c("#0A84FF"), "Izin Bluetooth (AirPods)", kit.valueChevron(""), {
+                requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 3)
+            })
+        }
+        kit.footer(col, "Akses Notifikasi dipakai untuk musik, panggilan, timer, stopwatch, navigasi Maps, rekam layar, unduhan dan pesan. Jika opsi tampak abu-abu di Android 13+, buka Info Aplikasi, titik tiga, lalu Izinkan setelan terbatas. Izin jawab panggilan dipakai tombol terima/tolak. Izin Bluetooth dipakai untuk nama dan baterai headset.")
+
+        kit.header(col, "Coba animasi")
+        val g4 = kit.group(col)
+        for (t in IslandType.values()) {
+            kit.row(g4, 5, c("#FFCC00"), "Putar: " + t.label, null, {
+                pvStatus?.let { v -> if (t == IslandType.CHARGE) v.playCharge(87) else IslandSources.demo(this, v.isl, t) }
+                cfg.sp.edit().putString("demoIsland", t.key + ":" + System.currentTimeMillis()).apply()
+            }, pal.blue)
+        }
+        refreshState()
     }
 
     private fun pageAnim(): View = page("Animasi", "System UI") { col ->
