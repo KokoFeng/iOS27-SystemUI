@@ -198,6 +198,7 @@ object IslandSources {
             when (id) {
                 "accept" -> tm.acceptRingingCall()
                 "decline", "end" -> tm.endCall()
+                else -> Unit
             }
         }
     }
