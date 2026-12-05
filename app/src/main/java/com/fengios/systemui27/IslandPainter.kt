@@ -89,7 +89,34 @@ class IslandPainter(ctx: Context, private val font: Typeface, private val eng: I
         IslandType.MESSAGE -> 56f
     }
 
-    fun expHeight(a: Act, iH: Float): Float {
+    private fun msgBody(a: Act, maxW: Float): List<Pair<String, Boolean>> {
+        val size = dp(16f)
+        if (!a.full || a.lines.size <= 1) return wrap(a.text, size, maxW, if (a.full) 10 else 3).map { it to true }
+        val out = ArrayList<Pair<String, Boolean>>()
+        a.lines.forEachIndexed { i, s ->
+            val last = i == a.lines.size - 1
+            for (ln in wrap(s, size, maxW, if (last) 6 else 2)) out.add(ln to last)
+        }
+        return if (out.size > 10) out.subList(out.size - 10, out.size) else out
+    }
+
+    private fun picHeight(a: Act, maxW: Float): Float {
+        val b = a.pic ?: return 0f
+        val h = maxW * b.height / max(1, b.width)
+        return h.coerceIn(dp(90f), if (a.full) dp(300f) else dp(180f))
+    }
+
+    private fun msgHeight(a: Act, w: Float): Float {
+        val maxW = w - dp(36f)
+        val body = msgBody(a, maxW)
+        var h = dp(96f) + max(1, body.size) * dp(21f) + dp(8f)
+        if (a.pic != null) h += picHeight(a, maxW) + dp(10f)
+        if (a.canReply) h += dp(12f) + dp(46f)
+        return h + dp(16f)
+    }
+
+    fun expHeight(a: Act, iH: Float, w: Float = 0f): Float {
+        if (a.type == IslandType.MESSAGE && w > 0f) return msgHeight(a, w) + max(0f, iH - dp(37f))
         val base = when (a.type) {
             IslandType.MUSIC -> 174f
             IslandType.CALL_IN, IslandType.CALL -> 106f
@@ -688,17 +715,76 @@ class IslandPainter(ctx: Context, private val font: Typeface, private val eng: I
         setC(p, if (a.done) GREEN else BLUE, AL); c.drawRoundRect(rf, dp(2.5f), dp(2.5f), p)
     }
 
+    private fun fillBmp(c: Canvas, bm: Bitmap, l: Float, t: Float, r: Float, b: Float, rad: Float, a: Float) {
+        val dw = r - l
+        val dh = b - t
+        val sa = bm.width.toFloat() / bm.height
+        val da = dw / dh
+        if (sa > da) { val sw = (bm.height * da).toInt(); src.set((bm.width - sw) / 2, 0, (bm.width + sw) / 2, bm.height) }
+        else { val sh = (bm.width / da).toInt(); src.set(0, (bm.height - sh) / 2, bm.width, (bm.height + sh) / 2) }
+        rf.set(l, t, r, b)
+        clp.rewind(); clp.addRoundRect(rf, rad, rad, Path.Direction.CW)
+        c.save(); c.clipPath(clp)
+        pic.alpha = (255 * a.coerceIn(0f, 1f)).toInt(); pic.colorFilter = null
+        c.drawBitmap(bm, src, rf, pic)
+        c.restore()
+    }
+
     private fun exMessage(c: Canvas, a: Act) {
         val pad = dp(18f)
         val cyc = T + dp(58f)
-        val rr = dp(26f)
+        val rr = dp(22f)
         avatar(c, L + pad + rr, cyc, rr, a, AL)
-        appBadge(c, a, L + pad + rr + rr * 0.72f, cyc + rr * 0.72f, dp(19f), AL)
-        val tx = L + pad + rr * 2 + dp(14f)
-        val mw = R - pad - tx
-        txt(c, a.title, tx, T + dp(48f), dp(16f), WHITE, AL, Paint.Align.LEFT, mw)
-        val ls = wrap(a.text, dp(15f), mw, 2)
-        ls.forEachIndexed { i, s -> txt(c, s, tx, T + dp(71f) + i * dp(21f), dp(15f), LIGHT, AL) }
+        appBadge(c, a, L + pad + rr + rr * 0.72f, cyc + rr * 0.72f, dp(17f), AL)
+        val tx = L + pad + rr * 2 + dp(12f)
+        val bx = R - pad - dp(17f)
+        txt(c, a.title, tx, T + dp(51f), dp(16f), WHITE, AL, Paint.Align.LEFT, bx - dp(24f) - tx)
+        if (a.sub.isNotEmpty()) txt(c, a.sub, tx, T + dp(72f), dp(13f), GRAY, AL, Paint.Align.LEFT, bx - dp(24f) - tx)
+        // tombol perbesar / ringkas
+        circBtn(c, bx, cyc, dp(17f), Color.parseColor("#3A3A3C"), 1f)
+        glyph(c, bx, cyc, dp(15f) / 1.7f) {
+            setC(sp, WHITE, AL); sp.strokeWidth = 0.14f
+            if (a.full) { c.drawLine(0.75f, -0.75f, 0.1f, -0.1f, sp); c.drawLine(-0.75f, 0.75f, -0.1f, 0.1f, sp) }
+            else { c.drawLine(0.1f, -0.1f, 0.75f, -0.75f, sp); c.drawLine(-0.1f, 0.1f, -0.75f, 0.75f, sp) }
+            path.rewind(); path.moveTo(0.3f, -0.8f); path.lineTo(0.8f, -0.8f); path.lineTo(0.8f, -0.3f)
+            if (!a.full) c.drawPath(path, sp)
+            path.rewind(); path.moveTo(-0.3f, 0.8f); path.lineTo(-0.8f, 0.8f); path.lineTo(-0.8f, 0.3f)
+            if (!a.full) c.drawPath(path, sp)
+        }
+        reg("full", bx - dp(24f), cyc - dp(24f), bx + dp(24f), cyc + dp(24f))
+
+        val maxW = R - L - pad * 2
+        val body = msgBody(a, maxW)
+        val lh = dp(21f)
+        var y = T + dp(96f) + dp(8f)
+        body.forEach { (s, latest) ->
+            txt(c, s, L + pad, y + lh / 2f, dp(16f), if (latest) WHITE else GRAY, AL)
+            y += lh
+        }
+        if (body.isEmpty()) y += lh
+        val bm = a.pic
+        if (bm != null) {
+            y += dp(10f)
+            val ph = picHeight(a, maxW)
+            fillBmp(c, bm, L + pad, y, R - pad, y + ph, dp(18f), AL)
+            y += ph
+        }
+        if (a.canReply) {
+            val top = B - dp(16f) - dp(46f)
+            rf.set(L + pad, top, R - pad, top + dp(46f))
+            setC(p, Color.parseColor("#2C2C2E"), AL); c.drawRoundRect(rf, dp(23f), dp(23f), p)
+            val first = a.title.trim().split(' ').firstOrNull().orEmpty()
+            txt(c, "Balas $first…", L + pad + dp(18f), top + dp(23f), dp(15f), GRAY, AL, Paint.Align.LEFT, maxW - dp(70f))
+            val sx = R - pad - dp(23f)
+            circBtn(c, sx, top + dp(23f), dp(17f), BLUE, 1f)
+            glyph(c, sx, top + dp(23f), dp(14f) / 1.7f) {
+                setC(sp, WHITE, AL); sp.strokeWidth = 0.2f
+                c.drawLine(0f, 0.7f, 0f, -0.6f, sp)
+                path.rewind(); path.moveTo(-0.5f, -0.1f); path.lineTo(0f, -0.65f); path.lineTo(0.5f, -0.1f)
+                c.drawPath(path, sp)
+            }
+            reg("reply", L + pad, top, R - pad, top + dp(46f))
+        }
     }
 
     private fun easeBack(x: Float): Float {

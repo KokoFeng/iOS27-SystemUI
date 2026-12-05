@@ -64,6 +64,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     // ---- state ----
     private var curPkg = ""
     private lateinit var islandTouch: IslandTouchController
+    private lateinit var islandReply: IslandReplyController
     private var baseWh = 0
     private var glassMode = false
     private var homePkgs: Set<String> = emptySet()
@@ -122,6 +123,12 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         top = TopGestureController(this, cfg, wm) { sv }
         edge = EdgeBackController(this, cfg, wm)
         islandTouch = IslandTouchController(this, wm)
+        islandReply = IslandReplyController(this, wm)
+        islandReply.onSend = { a, t ->
+            IslandSources.sendReply(this, a, t)
+            sv?.isl?.finishReply(a)
+        }
+        islandReply.onCancel = { sv?.isl?.cancelReply() }
         IslandBus.cfg = cfg
         IslandSources.startVoiceWatch(this)
         refreshHomePkgs()
@@ -166,6 +173,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         IslandSources.stopVoiceWatch(this)
         IslandBus.engine = null
         if (::islandTouch.isInitialized) islandTouch.remove()
+        if (::islandReply.isInitialized) islandReply.hide()
         sv?.let { runCatching { wm.removeView(it) } }
         if (::nav.isInitialized) nav.remove()
         if (::top.isInitialized) top.remove()
@@ -261,6 +269,8 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
             v.isl.onNeedH = { resizeStatus() }
             v.isl.onTouchRect = { r -> islandTouch.update(r) }
             islandTouch.engine = v.isl
+            v.isl.onReplyOpen = { a, r -> islandReply.show(a, r) }
+            v.isl.onReplyClose = { islandReply.hide() }
             IslandBus.engine = v.isl
             h.post { IslandSources.resync(this) }
         }

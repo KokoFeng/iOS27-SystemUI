@@ -60,6 +60,14 @@ class Act(val type: IslandType) {
     var ringer = 2
     var battery = -1
 
+    // pesan: isi lengkap, gambar kiriman, balasan langsung
+    var pic: Bitmap? = null
+    var lines: List<String> = emptyList()
+    var full = false
+    var held = false
+    var replyIntent: PendingIntent? = null
+    var replyRi: android.app.RemoteInput? = null
+
     var startedAt = SystemClock.uptimeMillis()
     var endAt = 0L
     var exp = false
@@ -69,6 +77,8 @@ class Act(val type: IslandType) {
     var actions = HashMap<String, PendingIntent>()
     var open: PendingIntent? = null
     var onAction: ((String) -> Unit)? = null
+
+    val canReply: Boolean get() = (replyIntent != null && replyRi != null) || src == "demo"
 
     fun counter(): Long {
         if (pausedMs >= 0) return pausedMs

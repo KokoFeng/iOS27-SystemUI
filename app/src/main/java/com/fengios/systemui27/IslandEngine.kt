@@ -65,6 +65,30 @@ class IslandEngine(private val v: View, font: Typeface) {
     /** menggambar isi pengisian daya (dipasang StatusBarView supaya tampilan lama tetap sama) */
     var chargeDraw: ((Canvas, Act, Float, Float, Float, Float, Float) -> Unit)? = null
 
+    /** balas pesan: jendela input dibuka oleh service */
+    var onReplyOpen: ((Act, RectF) -> Unit)? = null
+    var onReplyClose: (() -> Unit)? = null
+    private var replyAct: Act? = null
+
+    fun cancelReply() {
+        if (replyAct != null) { replyAct = null; onReplyClose?.invoke() }
+    }
+
+    fun finishReply(a: Act) {
+        replyAct = null
+        acts.remove(a); dirty = true
+        onReplyClose?.invoke()
+        v.invalidate()
+    }
+
+    fun isReplying(a: Act) = replyAct === a
+
+    /** menutup aktivitas oleh user: pesan dihapus dari island, lainnya kembali ke compact */
+    private fun dismiss(a: Act) {
+        cancelReply()
+        if (a.type == IslandType.MESSAGE) { acts.remove(a); dirty = true; v.invalidate() } else setExpanded(a, false)
+    }
+
     /** true = koordinat sentuh lokal view (pratinjau di aplikasi); false = koordinat layar (jendela sentuh sistem) */
     var local = false
 
@@ -105,6 +129,7 @@ class IslandEngine(private val v: View, font: Typeface) {
     fun setExpanded(a: Act, e: Boolean) {
         if (!a.type.canExpand) return
         a.exp = e; a.collapseAt = 0L
+        if (e) { a.held = true; if (a.type == IslandType.MESSAGE) a.endAt = 0L }
         dirty = true; v.invalidate()
     }
 
@@ -139,6 +164,7 @@ class IslandEngine(private val v: View, font: Typeface) {
     private fun retarget() {
         pick()
         val m = main
+        replyAct?.let { if (m !== it || !it.exp) { replyAct = null; onReplyClose?.invoke() } }
         if (m !== shown && m != null) {
             if (shown != null && contentVisible()) { prev = shown; xf = 0f } else { prev = null; xf = 1f }
             shown = m
@@ -147,7 +173,7 @@ class IslandEngine(private val v: View, font: Typeface) {
         val tw: Float
         val th: Float
         if (m == null) { tw = gIW; th = gH }
-        else if (mExp) { tw = max(expW(), compW(m)); th = painter.expHeight(m, gH) }
+        else if (mExp) { tw = max(expW(), compW(m)); th = painter.expHeight(m, gH, expW()) }
         else { tw = compW(m); th = gH + dp(1.5f) }
 
         if (tw != sw.tgt || th != sh.tgt) {
@@ -359,7 +385,7 @@ class IslandEngine(private val v: View, font: Typeface) {
                 if (abs(x - downX) > dp(10f) || abs(y - downY) > dp(10f)) { moved = true; v.removeCallbacks(longRun); press.tgt = 1f; v.invalidate() }
                 val m = main
                 if (downIn == 1 && m != null && m.exp && downY - y > dp(26f)) {
-                    setExpanded(m, false); haptic(); resetTouch(); downIn = 0
+                    dismiss(m); haptic(); resetTouch(); downIn = 0
                 }
                 return true
             }
@@ -372,7 +398,7 @@ class IslandEngine(private val v: View, font: Typeface) {
                 if (was == 2) { pinned = side ?: sideShown; haptic(); dirty = true; v.invalidate(); return true }
                 val m = main ?: return true
                 if (id != null) { action(m, id, x); return true }
-                if (m.exp && m.type.canExpand) { openApp(m); setExpanded(m, false) }
+                if (m.exp && m.type.canExpand) { openApp(m); dismiss(m) }
                 else if (m.type.canExpand) { haptic(); setExpanded(m, true) }
                 else openApp(m)
                 return true
@@ -417,6 +443,16 @@ class IslandEngine(private val v: View, font: Typeface) {
                 }
             }
             return
+        }
+        if (a.type == IslandType.MESSAGE) {
+            when (id) {
+                "full" -> { a.full = !a.full; a.held = true; a.endAt = 0L; cancelReply(); dirty = true; v.invalidate(); return }
+                "reply" -> {
+                    val open = onReplyOpen
+                    if (open != null) { replyAct = a; a.held = true; a.endAt = 0L; a.collapseAt = 0L; open(a, RectF(mainB)) }
+                    return
+                }
+            }
         }
         val pi = a.actions[id]
         if (pi != null) { runCatching { pi.send() }; return }

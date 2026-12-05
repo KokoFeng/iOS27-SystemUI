@@ -2,6 +2,7 @@ package com.fengios.systemui27
 
 import android.Manifest
 import android.app.Notification
+import android.app.PendingIntent
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.content.ComponentName
@@ -148,7 +149,7 @@ object IslandSources {
             ongoing && isScreenRec(hay) -> screenRec(e, sbn, n, chrono)
             ongoing && isNav(pkg, cat) -> nav(ctx, e, sbn, n, title, text, sub)
             hasProg && isDownload(pkg, hay) -> download(ctx, e, sbn, n, title, text, pNow, pMax)
-            !ongoing && !initial && isMessage(pkg, cat, ex) -> message(ctx, e, sbn, n, title, text)
+            !ongoing && !initial && isMessage(pkg, cat, ex, n) -> message(ctx, e, sbn, n, title, text)
         }
     }
 
@@ -347,28 +348,127 @@ object IslandSources {
         "com.facebook.orca", "org.thoughtcrime.securesms", "jp.naver.line.android", "com.samsung.android.messaging", "com.android.mms")
     private var lastMsg = ""
     private var lastMsgAt = 0L
+    private var suppressKey = ""
+    private var suppressUntil = 0L
 
-    private fun isMessage(pkg: String, cat: String, ex: android.os.Bundle): Boolean =
+    private fun replyOf(n: Notification): Pair<PendingIntent, android.app.RemoteInput>? {
+        val list = n.actions ?: return null
+        var best: Pair<PendingIntent, android.app.RemoteInput>? = null
+        for (ac in list) {
+            val pi = ac.actionIntent ?: continue
+            val ris = ac.remoteInputs ?: continue
+            val ri = ris.firstOrNull { it.allowFreeFormInput } ?: continue
+            val t = ac.title?.toString()?.lowercase().orEmpty()
+            if (best == null || t.contains("reply") || t.contains("balas")) best = pi to ri
+        }
+        return best
+    }
+
+    /** semua aplikasi: kategori pesan, gaya MessagingStyle, atau notifikasi yang punya tombol balas */
+    private fun isMessage(pkg: String, cat: String, ex: android.os.Bundle, n: Notification): Boolean =
         cat == Notification.CATEGORY_MESSAGE || pkg in msgPkgs ||
-                ex.getString(Notification.EXTRA_TEMPLATE)?.contains("MessagingStyle") == true
+                ex.getString(Notification.EXTRA_TEMPLATE)?.contains("MessagingStyle") == true || replyOf(n) != null
+
+    private fun scaled(b: Bitmap?): Bitmap? {
+        b ?: return null
+        return if (b.width > 720) Bitmap.createScaledBitmap(b, 720, (720f * b.height / b.width).toInt().coerceAtLeast(1), true) else b
+    }
+
+    private fun loadUri(ctx: Context, uri: android.net.Uri, done: (Bitmap?) -> Unit) {
+        Thread {
+            val bm = runCatching {
+                val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+                var ss = 1
+                while (o.outWidth / ss > 1440) ss *= 2
+                val o2 = android.graphics.BitmapFactory.Options().apply { inSampleSize = ss }
+                ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o2) }
+            }.getOrNull()
+            h.post { done(scaled(bm)) }
+        }.start()
+    }
 
     private fun message(ctx: Context, e: IslandEngine, sbn: StatusBarNotification, n: Notification, title: String, text: String) {
         if (!IslandBus.on(IslandType.MESSAGE) || !IslandBus.screenOn) return
         if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
         if (title.isEmpty() || sbn.packageName == IslandBus.fgPkg) return
-        val sig = sbn.key + "|" + text
         val now = up()
+        if (sbn.key == suppressKey && now < suppressUntil) return
+        val sig = sbn.key + "|" + text
         if (sig == lastMsg && now - lastMsgAt < 3000L) return
         lastMsg = sig; lastMsgAt = now
+        val ex = n.extras
+        val existed = e.has(IslandType.MESSAGE)
         val a = e.obtain(IslandType.MESSAGE)
+        val keep = existed && a.held && a.key == sbn.key   // user sedang membaca/membalas: jangan reset
+        if (!keep) { a.held = false; a.full = false; a.pic = null }
         a.key = sbn.key; a.src = "notif"; a.pkg = sbn.packageName
         a.title = title
         a.text = text
         a.art = iconBmp(ctx, n.getLargeIcon())
         a.appIcon = appIcon(ctx, sbn.packageName)
         a.open = n.contentIntent
-        a.exp = true; a.collapseAt = now + 4200L; a.endAt = now + 7500L
-        e.commit(a, true)
+        val label = runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }.getOrDefault("")
+        val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(if (n.`when` > 0L) n.`when` else System.currentTimeMillis()))
+        a.sub = if (label.isNotEmpty()) "$label • $time" else time
+        val rp = replyOf(n)
+        a.replyIntent = rp?.first; a.replyRi = rp?.second
+
+        // riwayat pesan terakhir (isi lengkap)
+        var lastImg: android.net.Uri? = null
+        val hist = ArrayList<String>()
+        runCatching {
+            val arr = ex.getParcelableArray(Notification.EXTRA_MESSAGES)
+            if (arr != null) {
+                val ms = Notification.MessagingStyle.Message.getMessagesFromBundleArray(arr)
+                for (mm in ms.takeLast(4)) {
+                    val t = mm.text?.toString().orEmpty()
+                    val who = mm.senderPerson?.name?.toString().orEmpty()
+                    val isImg = mm.dataUri != null && (mm.dataMimeType?.startsWith("image") == true)
+                    if (isImg) lastImg = mm.dataUri
+                    val body = if (t.isNotEmpty()) t else if (isImg) "[Gambar]" else ""
+                    if (body.isEmpty()) continue
+                    hist.add(if (who.isNotEmpty() && who != title) "$who: $body" else body)
+                }
+            }
+        }
+        a.lines = if (hist.isNotEmpty()) hist else listOf(text)
+        if (hist.isNotEmpty() && text.isNotEmpty() && hist.last().endsWith(text).not() && !keep) a.lines = hist + text
+
+        // gambar kiriman: BigPicture, atau gambar di MessagingStyle
+        var pic: Bitmap? = null
+        runCatching { pic = scaled(ex.getParcelable<Bitmap>(Notification.EXTRA_PICTURE)) }
+        if (pic == null && Build.VERSION.SDK_INT >= 31) {
+            runCatching { pic = scaled(iconBmp(ctx, ex.getParcelable<Icon>(Notification.EXTRA_PICTURE_ICON))) }
+        }
+        if (pic != null) a.pic = pic
+        else if (lastImg != null) {
+            val key = sbn.key
+            loadUri(ctx, lastImg!!) { bm ->
+                val cur = e.acts.firstOrNull { it.type == IslandType.MESSAGE && it.key == key }
+                if (cur != null && bm != null) { cur.pic = bm; e.commit(cur, false) }
+            }
+        }
+
+        if (!keep) { a.exp = true; a.collapseAt = now + 5000L; a.endAt = now + 9000L }
+        e.commit(a, !keep)
+    }
+
+    /** kirim balasan lewat RemoteInput milik notifikasi aplikasi asal (berlaku untuk semua aplikasi) */
+    fun sendReply(ctx: Context, a: Act, text: String) {
+        val pi = a.replyIntent
+        val ri = a.replyRi
+        if (pi != null && ri != null) {
+            runCatching {
+                val intent = android.content.Intent()
+                val b = android.os.Bundle()
+                b.putCharSequence(ri.resultKey, text)
+                android.app.RemoteInput.addResultsToIntent(arrayOf(ri), intent, b)
+                if (Build.VERSION.SDK_INT >= 28) android.app.RemoteInput.setResultsSource(intent, android.app.RemoteInput.SOURCE_FREE_FORM_INPUT)
+                pi.send(ctx, 0, intent)
+            }
+        }
+        suppressKey = a.key; suppressUntil = up() + 6000L
     }
 
     fun onRemoved(ctx: Context, sbn: StatusBarNotification) {
@@ -544,7 +644,15 @@ object IslandSources {
             IslandType.AIRPODS -> { a.title = "AirPods Pro"; a.battery = 82; a.sub = ""; a.exp = true; a.collapseAt = now + 3600L; a.endAt = now + 6500L }
             IslandType.MESSAGE -> {
                 a.title = "Yumi Inaba"; a.text = "Bisa bawakan charger, hand sanitizer, dan lip balm ke tenda VIP?"
-                a.exp = true; a.collapseAt = now + 4200L; a.endAt = now + 7500L
+                a.sub = "WhatsApp • 09:14"; a.held = false; a.full = false
+                a.lines = listOf("Hai, aku baru selesai photoshoot", "Bisa bawakan charger, hand sanitizer, dan lip balm ke tenda VIP?")
+                val bm = Bitmap.createBitmap(480, 300, Bitmap.Config.ARGB_8888)
+                val cv = Canvas(bm)
+                val pt = android.graphics.Paint()
+                pt.shader = android.graphics.LinearGradient(0f, 0f, 480f, 300f, Color.parseColor("#6E5BD9"), Color.parseColor("#2FB67C"), android.graphics.Shader.TileMode.CLAMP)
+                cv.drawRect(0f, 0f, 480f, 300f, pt)
+                a.pic = bm
+                a.exp = true; a.collapseAt = now + 6000L; a.endAt = now + 12000L
             }
             IslandType.SILENT -> { a.ringer = if (a.ringer == 0) 2 else 0; a.exp = false; a.endAt = now + 2300L }
             IslandType.CHARGE -> { a.pct = 87; a.red = false; a.exp = false; a.endAt = now + 3000L }
