@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -41,6 +43,7 @@ class MainActivity : Activity() {
     private var profileSub: TextView? = null
     private var pvStatus: StatusBarView? = null
     private var pvHome: HomeBarView? = null
+    private var pvVolume: VolumeHudView? = null
     private var pvMode = 0
     private var inSetupStep = -1
     private val stack = ArrayList<View>()
@@ -378,6 +381,7 @@ class MainActivity : Activity() {
 
     private fun refreshPreview() {
         pvStatus?.let { applyPreviewState(it) }
+        pvVolume?.let { it.showLabel = cfg.volLabel; it.clear = cfg.volClear; it.invalidate() }
         pvHome?.let {
             it.thick = cfg.lineThick.toFloat(); it.lineW = cfg.lineW.toFloat()
             (it.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
@@ -430,6 +434,10 @@ class MainActivity : Activity() {
         val g3 = kit.group(col)
         kit.row(g3, 2, c("#8E8E93"), "Home Indicator", kit.valueChevron(onOff(cfg.nav)), { push(pageHome()) })
         kit.row(g3, 14, c("#30B0C7"), "Gesture", kit.valueChevron(""), { push(pageGesture()) })
+
+        kit.header(col, "Volume")
+        val gv = kit.group(col)
+        kit.row(gv, 16, c("#FF2D55"), "Volume iOS 27", kit.valueChevron(onOff(cfg.volume)), { push(pageVolume()) })
 
         kit.header(col, "Lainnya")
         val g4 = kit.group(col)
@@ -611,6 +619,72 @@ class MainActivity : Activity() {
         kit.switchRow(g3, 2, c("#8E8E93"), "Sembunyikan di layar utama", cfg.hideOnLauncher) { cfg.put("hideLauncher", it) }
         kit.switchRow(g3, 2, c("#8E8E93"), "Sembunyikan pill bawaan Android", cfg.navCover) { cfg.put("navCover", it) }
         kit.footer(col, "Garis hilang di layar utama dan muncul lagi saat disentuh. Pill bawaan Android ditutup dengan tambalan kecil seukuran garis.")
+    }
+
+
+    /** Pratinjau pill volume di atas latar sintetis; kacanya dibuat dengan pembangun yang sama dengan HUD asli. */
+    private fun volumePreview(col: LinearLayout) {
+        val frame = FrameLayout(this)
+        val fw = dp(300)
+        val fh = dp(250)
+        val dens = resources.displayMetrics.density
+        val wall = Bitmap.createBitmap(fw, fh, Bitmap.Config.ARGB_8888)
+        VolumePreviewArt.draw(Canvas(wall), fw.toFloat(), fh.toFloat(), dens)
+        frame.background = android.graphics.drawable.BitmapDrawable(resources, wall)
+        frame.clipToOutline = true
+        frame.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(22).toFloat())
+        }
+        val v = VolumeHudView(this)
+        v.applyCfg(cfg)
+        v.setLevel(0.5f, false, true)
+        val left = dp(cfg.volX.coerceIn(0, 40) + 10)
+        val top = ((fh - v.ph) / 2f).toInt()
+        val m = v.glassMargin.toInt()
+        val bw = v.boxW.toInt() + 2 * m
+        val bh = v.boxH.toInt() + 2 * m
+        val crop = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val cc = Canvas(crop)
+        cc.translate(-(left - m).toFloat(), -(top - m).toFloat())
+        VolumePreviewArt.draw(cc, fw.toFloat(), fh.toFloat(), dens)
+        v.setBackdrop(crop)
+        v.showStatic()
+        frame.addView(v, FrameLayout.LayoutParams(-2, -2).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            leftMargin = (left - v.pad).toInt()
+            topMargin = (top - v.pad - v.labelH).toInt()
+        })
+        pvVolume = v
+        val wrap = LinearLayout(this).apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(8), 0, dp(4)) }
+        wrap.addView(frame, LinearLayout.LayoutParams(fw, fh))
+        col.addView(wrap, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun pageVolume(): View = page("Volume", "System UI") { col ->
+        volumePreview(col)
+        val g = kit.group(col)
+        kit.switchRow(g, 16, c("#FF2D55"), "Volume iOS 27", cfg.volume) { cfg.put("volume", it) }
+        kit.footer(col, "Mengganti panel volume bawaan Android dengan pill kaca cair iOS 27. Tombol volume ditangani layanan ini, jadi aplikasi yang memakai tombol volume (mis. rana kamera) tidak menerimanya saat fitur aktif.")
+        kit.header(col, "Tampilan")
+        val g2 = kit.group(col)
+        kit.switchRow(g2, 16, c("#FF2D55"), "Judul \"Volume\"", cfg.volLabel) { cfg.put("volLabel", it) }
+        kit.switchRow(g2, 16, c("#FF2D55"), "Kaca refraksi asli", cfg.volReal) { cfg.put("volReal", it) }
+        kit.sliderRow(g2, "Transparansi kaca", 0, 100, cfg.volClear, "%") { cfg.put("volClear", it) }
+        kit.footer(col, "Kaca refraksi asli memotret layar sesaat sebelum pill muncul agar tepi pill membelokkan latar seperti lensa. Bila dimatikan atau gagal, dipakai kaca tint biasa.")
+        kit.header(col, "Ukuran & Posisi")
+        val g3 = kit.group(col)
+        kit.sliderRow(g3, "Ukuran", 70, 140, cfg.volScale, "%") { cfg.put("volScale", it) }
+        kit.sliderRow(g3, "Posisi vertikal", 15, 75, cfg.volY, "%") { cfg.put("volY", it) }
+        kit.sliderRow(g3, "Jarak dari tepi kiri", 0, 40, cfg.volX, "") { cfg.put("volX", it) }
+        kit.header(col, "Interaksi")
+        val g4 = kit.group(col)
+        kit.switchRow(g4, 16, c("#FF2D55"), "Geser pill untuk mengatur", cfg.volTouch) { cfg.put("volTouch", it) }
+        kit.footer(col, "Getaran saat menggeser mengikuti pengaturan Getaran di Gesture. Saat landscape, pill tampil mendatar di tengah atas.")
+        kit.header(col, "Coba")
+        val g5 = kit.group(col)
+        kit.row(g5, 16, c("#FF2D55"), "Tampilkan volume", null, {
+            cfg.sp.edit().putLong("demoVolume", System.currentTimeMillis()).apply()
+        }, pal.blue)
     }
 
     private fun pageGesture(): View = page("Gesture", "System UI") { col ->

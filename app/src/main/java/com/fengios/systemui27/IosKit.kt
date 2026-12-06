@@ -275,6 +275,15 @@ class GlyphView(ctx: Context, private val kind: Int) : View(ctx) {
                 pth.moveTo(0.36f * w, 0.38f * h); pth.lineTo(0.5f * w, 0.24f * h); pth.lineTo(0.64f * w, 0.38f * h)
                 c.drawPath(pth, s)
             }
+            16 -> { // speaker + gelombang
+                val pth = Path()
+                pth.moveTo(0.20f * w, 0.40f * h); pth.lineTo(0.33f * w, 0.40f * h); pth.lineTo(0.47f * w, 0.27f * h)
+                pth.lineTo(0.47f * w, 0.73f * h); pth.lineTo(0.33f * w, 0.60f * h); pth.lineTo(0.20f * w, 0.60f * h); pth.close()
+                c.drawPath(pth, f)
+                s.strokeWidth = w * 0.065f
+                c.drawArc(RectF(0.47f * w - 0.13f * w, 0.5f * h - 0.13f * w, 0.47f * w + 0.13f * w, 0.5f * h + 0.13f * w), -45f, 90f, false, s)
+                c.drawArc(RectF(0.47f * w - 0.24f * w, 0.5f * h - 0.24f * w, 0.47f * w + 0.24f * w, 0.5f * h + 0.24f * w), -45f, 90f, false, s)
+            }
             else -> for (i in 0..2) c.drawCircle((0.3f + i * 0.2f) * w, 0.5f * h, w * 0.06f, f)
         }
     }

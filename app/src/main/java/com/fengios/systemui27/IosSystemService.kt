@@ -39,6 +39,7 @@ import android.telephony.TelephonyManager
 import android.text.format.DateFormat
 import android.view.Display
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -58,6 +59,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private lateinit var nav: NavBarController
     private lateinit var top: TopGestureController
     private lateinit var edge: EdgeBackController
+    private lateinit var vol: VolumeHudController
     private var statusPx = 0
     private var slp: WindowManager.LayoutParams? = null
 
@@ -122,6 +124,8 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         nav = NavBarController(this, cfg, wm)
         top = TopGestureController(this, cfg, wm) { sv }
         edge = EdgeBackController(this, cfg, wm)
+        vol = VolumeHudController(this, cfg, wm)
+        vol.register()
         islandTouch = IslandTouchController(this, wm)
         islandReply = IslandReplyController(this, wm)
         islandReply.onSend = { a, t ->
@@ -158,6 +162,11 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
 
     override fun onInterrupt() {}
 
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (!::vol.isInitialized) return false
+        return vol.onKey(event)
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         h.postDelayed({ applyAll() }, 200)
@@ -178,6 +187,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         if (::nav.isInitialized) nav.remove()
         if (::top.isInitialized) top.remove()
         if (::edge.isInitialized) edge.remove()
+        if (::vol.isInitialized) vol.destroy()
         sv = null
         if (::cfg.isInitialized) restoreStock()
         super.onDestroy()
@@ -190,6 +200,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     override fun onSharedPreferenceChanged(sp: SharedPreferences, key: String?) {
         if (key == "permTick") { unregisterTel(); registerTel() }
         if (key == "testTick") { h.post { sv?.playCharge(batPct) }; return }
+        if (key == "demoVolume") { h.post { if (::vol.isInitialized) vol.demo() }; return }
         if (key == "demoIsland") {
             val t = cfg.sp.getString("demoIsland", "")?.substringBefore(':').orEmpty()
             val type = IslandType.values().firstOrNull { it.key == t }
@@ -395,7 +406,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private val ticker = object : Runnable {
         override fun run() {
             if (!Guard.ok(this@IosSystemService)) {
-                nav.remove(); top.remove(); edge.remove()
+                nav.remove(); top.remove(); edge.remove(); vol.remove()
                 sv?.let { runCatching { wm.removeView(it) } }; sv = null
                 disableSelf(); return
             }

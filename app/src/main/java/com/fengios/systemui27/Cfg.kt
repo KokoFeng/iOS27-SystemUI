@@ -70,4 +70,14 @@ class Cfg(ctx: Context) {
 
     /** 0 = otomatis (hanya bila sistem bukan gesture), 1 = selalu, 2 = mati */
     val edgeBack get() = i("edgeBack", 0)
+
+    // volume iOS 27
+    val volume get() = b("volume", true)
+    val volLabel get() = b("volLabel", true)
+    val volTouch get() = b("volTouch", true)
+    val volReal get() = b("volReal", true)       // refraksi kaca dari tangkapan layar
+    val volScale get() = i("volScale", 100)      // persen ukuran
+    val volY get() = i("volY", 33)               // persen tinggi layar (pusat pill)
+    val volX get() = i("volX", 12)               // dp dari tepi kiri
+    val volClear get() = i("volClear", 60)       // 0 = berkabut, 100 = jernih
 }
