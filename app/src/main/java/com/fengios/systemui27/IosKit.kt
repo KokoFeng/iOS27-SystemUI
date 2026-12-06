@@ -284,6 +284,16 @@ class GlyphView(ctx: Context, private val kind: Int) : View(ctx) {
                 c.drawArc(RectF(0.47f * w - 0.13f * w, 0.5f * h - 0.13f * w, 0.47f * w + 0.13f * w, 0.5f * h + 0.13f * w), -45f, 90f, false, s)
                 c.drawArc(RectF(0.47f * w - 0.24f * w, 0.5f * h - 0.24f * w, 0.47f * w + 0.24f * w, 0.5f * h + 0.24f * w), -45f, 90f, false, s)
             }
+            17 -> { // tombol AssistiveTouch
+                val sv = f.color
+                f.color = Color.argb(120, 255, 255, 255)
+                c.drawCircle(0.5f * w, 0.5f * h, w * 0.30f, f)
+                f.color = Color.argb(200, 70, 70, 76)
+                c.drawCircle(0.5f * w, 0.5f * h, w * 0.23f, f)
+                f.color = Color.WHITE
+                c.drawCircle(0.5f * w, 0.5f * h, w * 0.15f, f)
+                f.color = sv
+            }
             else -> for (i in 0..2) c.drawCircle((0.3f + i * 0.2f) * w, 0.5f * h, w * 0.06f, f)
         }
     }

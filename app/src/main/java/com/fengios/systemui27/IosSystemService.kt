@@ -60,6 +60,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private lateinit var top: TopGestureController
     private lateinit var edge: EdgeBackController
     private lateinit var vol: VolumeHudController
+    private lateinit var at: AssistiveTouchController
     private var statusPx = 0
     private var slp: WindowManager.LayoutParams? = null
 
@@ -126,6 +127,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         edge = EdgeBackController(this, cfg, wm)
         vol = VolumeHudController(this, cfg, wm)
         vol.register()
+        at = AssistiveTouchController(this, cfg, wm, vol)
         islandTouch = IslandTouchController(this, wm)
         islandReply = IslandReplyController(this, wm)
         islandReply.onSend = { a, t ->
@@ -187,6 +189,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         if (::nav.isInitialized) nav.remove()
         if (::top.isInitialized) top.remove()
         if (::edge.isInitialized) edge.remove()
+        if (::at.isInitialized) at.remove()
         if (::vol.isInitialized) vol.destroy()
         sv = null
         if (::cfg.isInitialized) restoreStock()
@@ -230,6 +233,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         nav.ensure()
         top.ensure(cfg.topGesture && cfg.status && sv != null && !(land && cfg.hideLandscape), statusPx)
         edge.ensure(edgeEnabled())
+        if (::at.isInitialized) at.ensure()
         pushAll()
         applyColors(false)
         updateLauncherState()
@@ -406,7 +410,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private val ticker = object : Runnable {
         override fun run() {
             if (!Guard.ok(this@IosSystemService)) {
-                nav.remove(); top.remove(); edge.remove(); vol.remove()
+                nav.remove(); top.remove(); edge.remove(); vol.remove(); at.remove()
                 sv?.let { runCatching { wm.removeView(it) } }; sv = null
                 disableSelf(); return
             }

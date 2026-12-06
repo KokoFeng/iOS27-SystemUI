@@ -44,163 +44,6 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-/**
- * Kaca cair untuk pill volume. Badan kaca dibuat dari tangkapan layar di belakang pill:
- * tepi pill membelokkan cahaya (isi di luar tepi "terhimpit" ke dalam rim, seperti lensa),
- * isi tengah hampir bening, lalu diberi tint tipis, highlight rim, dan garis tepi dalam.
- */
-object VolumeGlass {
-    private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
-    private fun white(a: Float) = Color.argb((a.coerceIn(0f, 1f) * 255f).toInt(), 255, 255, 255)
-    private fun black(a: Float) = Color.argb((a.coerceIn(0f, 1f) * 255f).toInt(), 0, 0, 0)
-
-    fun lum(src: Bitmap): Float {
-        var s = 0f
-        var n = 0
-        val sx = max(1, src.width / 6)
-        val sy = max(1, src.height / 12)
-        var y = sy / 2
-        while (y < src.height) {
-            var x = sx / 2
-            while (x < src.width) {
-                val p = src.getPixel(x, y)
-                s += (0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)) / 255f
-                n++
-                x += sx
-            }
-            y += sy
-        }
-        return if (n == 0) 0.5f else s / n
-    }
-
-    /** kedalaman tujuan (dari tepi) untuk titik sumber berkedalaman sd */
-    private fun destDepth(sd: Float, zone: Float, amp: Float, p: Float): Float {
-        if (sd >= zone) return sd
-        if (sd <= -amp) return sd + amp
-        var lo = 0f
-        var hi = zone
-        repeat(18) {
-            val mid = (lo + hi) / 2f
-            val s = mid - amp * (1f - mid / zone).pow(p)
-            if (s < sd) lo = mid else hi = mid
-        }
-        return (lo + hi) / 2f
-    }
-
-    private fun refract(c: Canvas, src: Bitmap, w: Int, m: Int, d: Float) {
-        val cols = max(10, (src.width / (3f * d)).toInt())
-        val rows = max(20, (src.height / (3f * d)).toInt())
-        val verts = FloatArray((cols + 1) * (rows + 1) * 2)
-        val h = src.height - 2 * m
-        val r = w / 2f
-        val zone = 0.36f * w
-        val amp = 0.80f * zone
-        val cx = m + r
-        val y0 = m + r
-        val y1 = m + h - r
-        var idx = 0
-        for (j in 0..rows) {
-            val ty = src.height * j / rows.toFloat()
-            for (i in 0..cols) {
-                val tx = src.width * i / cols.toFloat()
-                val ay = ty.coerceIn(y0, y1)
-                val qx = tx - cx
-                val qy = ty - ay
-                val len = hypot(qx, qy)
-                var ox = tx
-                var oy = ty
-                if (len > 0.001f) {
-                    val dd = destDepth(r - len, zone, amp, 2.0f)
-                    val nl = r - dd
-                    ox = cx + qx / len * nl
-                    oy = ay + qy / len * nl
-                }
-                verts[idx++] = ox
-                verts[idx++] = oy
-            }
-        }
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-        val cm = ColorMatrix()
-        cm.setSaturation(0.82f)
-        paint.colorFilter = ColorMatrixColorFilter(cm)
-        c.drawBitmapMesh(src, cols, rows, verts, 0, null, 0, paint)
-    }
-
-    /** ukuran hasil = (w + 2m) x (h + 2m); pill berada di (m, m) */
-    fun build(backdrop: Bitmap?, w: Int, h: Int, m: Int, d: Float, clear: Int): Bitmap {
-        val bw = w + 2 * m
-        val bh = h + 2 * m
-        val out = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-        val c = Canvas(out)
-        val r = w / 2f
-        val box = RectF(m.toFloat(), m.toFloat(), (m + w).toFloat(), (m + h).toFloat())
-        val cap = Path()
-        cap.addRoundRect(box, r, r, Path.Direction.CW)
-        val k = clear.coerceIn(0, 100) / 100f
-        var l = 0.5f
-        val real = backdrop != null && backdrop.width == bw && backdrop.height == bh
-        if (real && backdrop != null) {
-            l = lum(backdrop)
-            refract(c, backdrop, w, m, d)
-            val inv = Path(cap)
-            inv.fillType = Path.FillType.INVERSE_WINDING
-            val clr = Paint(Paint.ANTI_ALIAS_FLAG)
-            clr.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-            c.drawPath(inv, clr)
-        }
-
-        // tint tipis (makin jernih = makin tipis)
-        val base = if (real) lerp(0.30f, 0.07f, k) else lerp(0.42f, 0.16f, k)
-        val a = base * (0.72f + 0.55f * l)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG)
-        tp.shader = LinearGradient(0f, box.top, 0f, box.bottom, white(a * 1.2f), white(a * 0.8f), Shader.TileMode.CLAMP)
-        c.drawPath(cap, tp)
-
-        // cahaya dalam lembut di tepi
-        c.save()
-        c.clipPath(cap)
-        val gb = RectF(box)
-        gb.inset(1.5f * d, 1.5f * d)
-        val gp = Path()
-        gp.addRoundRect(gb, r - 1.5f * d, r - 1.5f * d, Path.Direction.CW)
-        val g = Paint(Paint.ANTI_ALIAS_FLAG)
-        g.style = Paint.Style.STROKE
-        g.strokeWidth = 4f * d
-        g.color = white(0.20f)
-        g.maskFilter = BlurMaskFilter(3f * d, BlurMaskFilter.Blur.NORMAL)
-        c.drawPath(gp, g)
-        c.restore()
-
-        // garis gelap tipis di dalam tepi
-        val db = RectF(box)
-        db.inset(1.6f * d, 1.6f * d)
-        val dp = Path()
-        dp.addRoundRect(db, r - 1.6f * d, r - 1.6f * d, Path.Direction.CW)
-        val dk = Paint(Paint.ANTI_ALIAS_FLAG)
-        dk.style = Paint.Style.STROKE
-        dk.strokeWidth = 0.9f * d
-        dk.color = black(0.08f + 0.10f * l)
-        c.drawPath(dp, dk)
-
-        // rim specular
-        val sw = 1.15f * d
-        val rb = RectF(box)
-        rb.inset(sw / 2f, sw / 2f)
-        val rim = Path()
-        rim.addRoundRect(rb, r - sw / 2f, r - sw / 2f, Path.Direction.CW)
-        val rp = Paint(Paint.ANTI_ALIAS_FLAG)
-        rp.style = Paint.Style.STROKE
-        rp.strokeWidth = sw
-        rp.shader = LinearGradient(
-            box.left, box.top, box.right, box.bottom,
-            intArrayOf(white(0.85f), white(0.16f), white(0.10f), white(0.62f)),
-            floatArrayOf(0f, 0.30f, 0.70f, 1f), Shader.TileMode.CLAMP
-        )
-        c.drawPath(rim, rp)
-        return out
-    }
-}
-
 /** Latar sintetis untuk pratinjau di dalam aplikasi. */
 object VolumePreviewArt {
     fun draw(c: Canvas, w: Float, h: Float, d: Float) {
@@ -253,7 +96,7 @@ class VolumeHudView(ctx: Context) : View(ctx) {
     val viewW get() = boxW + 2f * pad
     val viewH get() = labelH + boxH + 2f * pad
 
-    private val lvl = Sp(0.5f, 0.85f, 26f)
+    private val lvl = Sp(50f, 0.85f, 26f)   // skala 0..100 supaya tidak 'melompat' di akhir pegas
     private val appear = Sp(0f, 0.72f, 22f)
     private val press = Sp(0f, 0.55f, 24f)
     private val stretch = Sp(0f, 0.5f, 22f)
@@ -269,6 +112,8 @@ class VolumeHudView(ctx: Context) : View(ctx) {
     private var glassW = 0
     private var glassH = 0
     private var glassClear = -1
+    private var agsl: Any? = null
+    private var useAgsl = false
 
     private val capPath = Path()
     private val rectPath = Path()
@@ -313,7 +158,7 @@ class VolumeHudView(ctx: Context) : View(ctx) {
     fun setLevel(l: Float, mute: Boolean, instant: Boolean = false) {
         muted = mute
         val v = l.coerceIn(0f, 1f)
-        if (instant) lvl.set(v) else if (!touching) lvl.tgt = v
+        if (instant) lvl.set(v * 100f) else if (!touching) lvl.tgt = v * 100f
         invalidate()
     }
 
@@ -345,6 +190,7 @@ class VolumeHudView(ctx: Context) : View(ctx) {
 
     fun setBackdrop(b: Bitmap?) {
         glass?.recycle(); glass = null
+        agsl = null; useAgsl = false; glassW = 0
         backdrop?.recycle()
         var nb = b
         if (b != null && horizontal) {
@@ -373,9 +219,19 @@ class VolumeHudView(ctx: Context) : View(ctx) {
         val w = pw.roundToInt()
         val h = ph.roundToInt()
         val m = glassMargin.roundToInt()
-        if (glass != null && glassW == w && glassH == h && glassClear == clear) return
-        glass?.recycle()
-        glass = VolumeGlass.build(backdrop, w, h, m, d, clear)
+        if ((glass != null || agsl != null) && glassW == w && glassH == h && glassClear == clear) return
+        glass?.recycle(); glass = null
+        agsl = null; useAgsl = false
+        val bd = backdrop
+        if (Build.VERSION.SDK_INT >= 33 && bd != null && bd.width == w + 2 * m && bd.height == h + 2 * m) {
+            try {
+                agsl = LiquidGlassShader(bd, w, h, m, clear, d)
+                useAgsl = true
+            } catch (_: Throwable) {
+                agsl = null
+            }
+        }
+        if (!useAgsl) glass = LiquidGlass.build(bd, w, h, m, d, clear)
         glassW = w; glassH = h; glassClear = clear
     }
 
@@ -459,14 +315,20 @@ class VolumeHudView(ctx: Context) : View(ctx) {
         }
 
         val g = glass
-        if (g != null) {
-            val m = glassMargin
+        val m = glassMargin
+        if (useAgsl && Build.VERSION.SDK_INT >= 33) {
+            val sh = agsl as LiquidGlassShader
+            c.save()
+            c.translate(L - m, T - m)
+            sh.draw(c, 1f + 0.35f * press.v.coerceIn(0f, 1.2f))
+            c.restore()
+        } else if (g != null) {
             tmpRect.set(L - m, T - m, R + m, B + m)
             c.drawBitmap(g, null, tmpRect, glassPaint)
         }
 
         // isi putih
-        val fl = lvl.v.coerceIn(0f, 1f)
+        val fl = (lvl.v / 100f).coerceIn(0f, 1f)
         var hasFill = false
         if (fl > 0.003f) {
             rectPath.reset()
@@ -477,7 +339,7 @@ class VolumeHudView(ctx: Context) : View(ctx) {
         }
 
         // ikon speaker di tengah lingkaran bawah
-        val waves = if (muted || lvl.tgt <= 0.001f) 0 else if (fl < 0.34f) 1 else if (fl < 0.67f) 2 else 3
+        val waves = if (muted || lvl.tgt <= 0.1f) 0 else if (fl < 0.34f) 1 else if (fl < 0.67f) 2 else 3
         val slash = waves == 0
         val is0 = 22f * d * scaleF / 20f
         val icx = cx
@@ -542,7 +404,7 @@ class VolumeHudView(ctx: Context) : View(ctx) {
     private fun drag(x: Float, y: Float) {
         val raw = if (horizontal) (x - pad) / boxW else (pad + labelH + boxH - y) / boxH
         val cl = raw.coerceIn(0f, 1f)
-        lvl.tgt = cl
+        lvl.tgt = cl * 100f
         stretch.tgt = ((raw - cl).coerceIn(-0.3f, 0.3f)) / 0.3f
         val step = (cl * stepsCount).roundToInt()
         if (step != lastStep) {
@@ -637,6 +499,15 @@ class VolumeHudController(
     }
 
     fun demo() = showCurrent(true)
+
+    /** dipakai AssistiveTouch: ubah volume lalu tampilkan HUD */
+    fun adjust(up: Boolean) {
+        try {
+            am.adjustStreamVolume(stream(), if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, 0)
+        } catch (_: Throwable) {
+        }
+        showCurrent(true)
+    }
 
     private fun showCurrent(force: Boolean) {
         val s = stream()

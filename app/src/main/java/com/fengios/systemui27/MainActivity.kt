@@ -439,6 +439,10 @@ class MainActivity : Activity() {
         val gv = kit.group(col)
         kit.row(gv, 16, c("#FF2D55"), "Volume iOS 27", kit.valueChevron(onOff(cfg.volume)), { push(pageVolume()) })
 
+        kit.header(col, "AssistiveTouch")
+        val ga = kit.group(col)
+        kit.row(ga, 17, c("#636366"), "AssistiveTouch", kit.valueChevron(onOff(cfg.atouch)), { push(pageAssistive()) })
+
         kit.header(col, "Lainnya")
         val g4 = kit.group(col)
         kit.row(g4, 7, c("#8E8E93"), "Lanjutan", kit.valueChevron(""), { push(pageAdvanced()) })
@@ -658,6 +662,17 @@ class MainActivity : Activity() {
         val wrap = LinearLayout(this).apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(8), 0, dp(4)) }
         wrap.addView(frame, LinearLayout.LayoutParams(fw, fh))
         col.addView(wrap, LinearLayout.LayoutParams(-1, -2))
+    }
+
+
+    private fun pageAssistive(): View = page("AssistiveTouch", "System UI") { col ->
+        val g = kit.group(col)
+        kit.switchRow(g, 17, c("#636366"), "AssistiveTouch", cfg.atouch) { cfg.put("atouch", it) }
+        kit.footer(col, "Tombol melayang yang bisa digeser dan menempel ke tepi layar. Ketuk untuk membuka menu: Notification Centre, Home, Control Centre, Siri, Device (kunci layar, rotasi, volume, bisukan), dan More (App Switcher, Screenshot, SOS, Restart).")
+        kit.header(col, "Tampilan")
+        val g2 = kit.group(col)
+        kit.sliderRow(g2, "Opasitas saat diam", 20, 100, cfg.atIdle, "%") { cfg.put("atIdle", it) }
+        kit.footer(col, "Rotate Screen mengubah putar otomatis dan butuh izin \"Ubah pengaturan sistem\" untuk app ini (akan dibuka otomatis saat pertama dipakai). Tombol Siri membuka asisten suara bawaan perangkat; SOS membuka pemanggil ke 112.")
     }
 
     private fun pageVolume(): View = page("Volume", "System UI") { col ->

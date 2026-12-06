@@ -73,11 +73,17 @@ class Cfg(ctx: Context) {
 
     // volume iOS 27
     val volume get() = b("volume", true)
-    val volLabel get() = b("volLabel", true)
+    val volLabel get() = b("volLabel", false)
     val volTouch get() = b("volTouch", true)
     val volReal get() = b("volReal", true)       // refraksi kaca dari tangkapan layar
     val volScale get() = i("volScale", 100)      // persen ukuran
-    val volY get() = i("volY", 33)               // persen tinggi layar (pusat pill)
+    val volY get() = i("volY", 27)               // persen tinggi layar (pusat pill)
     val volX get() = i("volX", 12)               // dp dari tepi kiri
     val volClear get() = i("volClear", 60)       // 0 = berkabut, 100 = jernih
+
+    // AssistiveTouch
+    val atouch get() = b("atouch", true)
+    val atIdle get() = i("atIdle", 45)           // opasitas tombol saat diam (%)
+    val atSide get() = i("atSide", 0)            // 0 = kiri, 1 = kanan
+    val atY get() = i("atY", 62)                 // persen tinggi layar
 }
