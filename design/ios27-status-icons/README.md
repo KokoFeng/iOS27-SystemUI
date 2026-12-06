@@ -1,6 +1,6 @@
 # Ikon Status Bar iOS 27
 
-Dibuat ulang dengan `tools/gen_ios27_status_icons.py` (angka bisa diubah di blok KONFIG lalu dijalankan ulang).
+Dibuat ulang dengan `tools/gen_ios27_status_icons.py`. Geometri DIUKUR dari gambar acuan iOS 27 yang diberikan (batang pil penuh, busur Wi-Fi tebal, baterai tanpa garis tepi dengan kepala segmen lingkaran).
 
 Acuan ukuran: repo `seunghan91/ios27-design-system` (status-bar.md, system-ui.md, spacing.json):
 Cellular 17x12pt, Wi-Fi 15x12pt, Baterai 25x12pt, Lokasi 12x12pt.

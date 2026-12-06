@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="97" height="45" viewBox="0 0 97 45">
-<path d="M18.500,7.000H21.900A8.500,8.500 0 0 1 30.400,15.500V29.500A8.500,8.500 0 0 1 21.900,38.000H18.500A8.500,8.500 0 0 1 10.000,29.500V15.500A8.500,8.500 0 0 1 18.500,7.000Z" fill="#48DA64" fill-opacity="1.000"/>
-<path d="M46.240,9.500L37.000,24.320L42.600,24.320L41.200,35.500L51.000,19.900L45.120,19.900Z" fill="#FFFFFF" fill-opacity="0.550" stroke="#FFFFFF" stroke-opacity="0.550" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M46.240,9.500L37.000,24.320L42.600,24.320L41.200,35.500L51.000,19.900L45.120,19.900Z" fill="#000000" fill-opacity="1.000" stroke="#000000" stroke-opacity="1.000" stroke-width="1.000" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M46.240,9.500L37.000,24.320L42.600,24.320L41.200,35.500L51.000,19.900L45.120,19.900Z" fill="#000000" fill-opacity="1.000"/>
+<clipPath id="c0"><path d="M12.740,0.000H75.060A12.240,12.240 0 0 1 87.300,12.240V32.760A12.240,12.240 0 0 1 75.060,45.000H12.740A12.240,12.240 0 0 1 0.500,32.760V12.240A12.240,12.240 0 0 1 12.740,0.000Z"/></clipPath>
+<g clip-path="url(#c0)"><path d="M0.500,0.000H26.540V45.000H0.500Z" fill="#48DA64" fill-opacity="1.000"/></g>
+<path d="M46.300,8.500L36.400,24.460L42.400,24.460L40.900,36.500L51.400,19.700L45.100,19.700Z" fill="#FFFFFF" fill-opacity="0.500" stroke="#FFFFFF" stroke-opacity="0.500" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M46.300,8.500L36.400,24.460L42.400,24.460L40.900,36.500L51.400,19.700L45.100,19.700Z" fill="#000000" fill-opacity="1.000" stroke="#000000" stroke-opacity="1.000" stroke-width="1.000" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M46.300,8.500L36.400,24.460L42.400,24.460L40.900,36.500L51.400,19.700L45.100,19.700Z" fill="#000000" fill-opacity="1.000"/>
 </svg>

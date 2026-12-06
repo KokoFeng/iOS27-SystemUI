@@ -29,28 +29,37 @@ for d in ("svg", "vector", "png"):
 
 S = 4  # skala ekspor PNG
 
-# ============================ KONFIG (satuan: 1pt = 3.75 unit pada tinggi kanvas 45) ============================
-# --- Cellular (kanvas 70x45; glyph 17x12pt -> 63.75x45 unit)
-BAR_W, BAR_GAP, BAR_R = 12.75, 4.25, 4.0
-BAR_H = [16.5, 26.0, 35.5, 45.0]
-# --- Cellular 2 SIM: baris atas bertingkat (dasar y=28), baris bawah lebih kecil (dasar y=45)
+# ============================ KONFIG ============================
+# Semua angka DIUKUR dari gambar acuan iOS 27 (tinggi glyph sinyal/Wi-Fi acuan = 118 px).
+H_REF = 118.0
+K = 42.5 / H_REF            # skala acuan -> kanvas (glyph sinyal/Wi-Fi setinggi 42.5 dari 45; badan baterai 45 = 1.06x lebih tinggi, sesuai acuan 125:118)
+GLYPH_TOP = 1.25
+GLYPH_BOT = GLYPH_TOP + 42.5
+
+# --- Cellular: 4 batang pil penuh
+BAR_W_REF, BAR_PITCH_REF = 31.0, 51.67
+BAR_H_REF = [45.0, 67.0, 91.0, 118.0]
+SIG_W = 186.0 * K                       # lebar glyph = 67.0
+SIG_X0 = (70.0 - SIG_W) / 2.0
+# --- Cellular 2 SIM (baris atas bertingkat, baris bawah lebih kecil)
 DUAL_TOP_H = [11.0, 16.5, 22.0, 28.0]
 DUAL_BOT_H = [8.0, 10.0, 12.0, 14.0]
-# --- Wi-Fi (kanvas 64x45; glyph 15x12pt -> 56.25x45)
-WIFI_CX, WIFI_CY = 32.0, 43.0
-WIFI_T = 7.0          # tebal busur
-WIFI_GAP = 4.0
-WIFI_R_OUT = 43.0
-WIFI_PHI = 43.0       # setengah sudut kipas (derajat)
-WIFI_WEDGE_R = 14.0   # radius titik tengah (di luar stroke 4)
-# --- Baterai (kanvas 97x45; badan 3..84, kepala 87..92, area isi 10..78 x 7..38 sesuai StatusBarView)
-BAT_BODY = (3.8, 1.0, 84.0, 44.0)
-BAT_OUTLINE = 3.4
-BAT_R = 13.0
-BAT_CAP = (87.5, 15.0, 92.0, 30.0)
-BAT_ALPHA = 0.40
-FILL = (10.0, 7.0, 78.0, 38.0)
-FILL_R = 8.5
+# --- Wi-Fi (pusat busur = ujung titik bawah); radius titik-tengah garis busur dan tebal, sudut ujung (derajat dari vertikal)
+WIFI_CX = 32.0
+WIFI_CY_REF = 342.5 - 224.3             # jarak pusat dari tepi atas glyph (acuan)
+ARC_THICK_REF = 21.8
+ARC1_RC_REF, ARC1_DEG = 107.3, 40.9
+ARC2_RC_REF, ARC2_DEG = 65.0, 38.2
+ARC2_THICK_REF = 21.1
+DOT_APEX_REF = 347.5 - 224.3            # sudut tajam irisan (di bawah ujung bulat)
+DOT_R_REF, DOT_HALF_DEG, DOT_ROUND_REF = 37.8, 45.0, 9.7
+# --- Baterai: badan tanpa garis tepi (trek redup + isi padat) dan kepala berbentuk segmen lingkaran
+BAT_BODY = (0.5, 0.0, 87.3, 45.0)       # 241 x 125 acuan -> rasio 1.928
+BAT_R = 34.0 / 125.0 * 45.0             # radius sudut = 0.272 x tinggi
+BAT_CAP_X0, BAT_CAP_W = 90.9, 4.68      # jarak 10 px acuan, lebar 13 px acuan
+BAT_CAP_CHORD = 37.0 / 125.0 * 45.0
+BAT_TRACK_ALPHA = 0.35
+FILL_R = BAT_R
 GREEN = "#48DA64"
 # --- Lokasi (kanvas 34x33)
 LOC_PTS = [(29.8, 4.2), (4.6, 14.4), (16.2, 18.0), (19.6, 28.6)]
@@ -63,20 +72,24 @@ def rrect(x, y, w, h, r):
             f"A{r:.3f},{r:.3f} 0 0 1 {x:.3f},{y+h-r:.3f}V{y+r:.3f}A{r:.3f},{r:.3f} 0 0 1 {x+r:.3f},{y:.3f}Z")
 
 class Icon:
-    """Kumpulan elemen: ('fill', d, alpha, color) | ('stroke', d, width, alpha, color, cap, join, fillColor|None)"""
+    """Elemen: fill(d, a, color, evenodd, clip) | stroke(d, w, a, color, cap, join, fill)"""
     def __init__(self, name, w, h):
         self.name, self.w, self.h, self.items = name, w, h, []
-    def fill(self, d, a=1.0, color="#FFFFFF", evenodd=False):
-        self.items.append(dict(k="fill", d=d, a=a, c=color, eo=evenodd)); return self
+    def fill(self, d, a=1.0, color="#FFFFFF", evenodd=False, clip=None):
+        self.items.append(dict(k="fill", d=d, a=a, c=color, eo=evenodd, clip=clip)); return self
     def stroke(self, d, w, a=1.0, color="#FFFFFF", cap="round", join="round", fill=False):
-        self.items.append(dict(k="stroke", d=d, w=w, a=a, c=color, cap=cap, join=join, fill=fill)); return self
+        self.items.append(dict(k="stroke", d=d, w=w, a=a, c=color, cap=cap, join=join, fill=fill, clip=None)); return self
 
     def svg(self):
         o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.w}" height="{self.h}" viewBox="0 0 {self.w} {self.h}">']
-        for it in self.items:
+        for n, it in enumerate(self.items):
+            pre = post = ""
+            if it.get("clip"):
+                o.append(f'<clipPath id="c{n}"><path d="{it["clip"]}"/></clipPath>')
+                pre, post = f'<g clip-path="url(#c{n})">', '</g>'
             if it["k"] == "fill":
                 eo = ' fill-rule="evenodd"' if it["eo"] else ''
-                o.append(f'<path d="{it["d"]}" fill="{it["c"]}" fill-opacity="{it["a"]:.3f}"{eo}/>')
+                o.append(f'{pre}<path d="{it["d"]}" fill="{it["c"]}" fill-opacity="{it["a"]:.3f}"{eo}/>{post}')
             else:
                 f = f'fill="{it["c"]}" fill-opacity="{it["a"]:.3f}"' if it["fill"] else 'fill="none"'
                 o.append(f'<path d="{it["d"]}" {f} stroke="{it["c"]}" stroke-opacity="{it["a"]:.3f}" stroke-width="{it["w"]:.3f}" '
@@ -91,13 +104,19 @@ class Icon:
              f'    android:viewportWidth="{self.w}" android:viewportHeight="{self.h}">']
         for it in self.items:
             col = it["c"].replace("#", "#FF")
+            ind = "    "
+            if it.get("clip"):
+                o.append(f'    <group>\n        <clip-path android:pathData="{it["clip"]}"/>')
+                ind = "        "
             if it["k"] == "fill":
-                eo = '\n        android:fillType="evenOdd"' if it["eo"] else ''
-                o.append(f'    <path\n        android:pathData="{it["d"]}"\n        android:fillColor="{col}"\n        android:fillAlpha="{it["a"]:.3f}"{eo}/>')
+                eo = f'\n{ind}    android:fillType="evenOdd"' if it["eo"] else ''
+                o.append(f'{ind}<path\n{ind}    android:pathData="{it["d"]}"\n{ind}    android:fillColor="{col}"\n{ind}    android:fillAlpha="{it["a"]:.3f}"{eo}/>')
             else:
-                fl = f'\n        android:fillColor="{col}"\n        android:fillAlpha="{it["a"]:.3f}"' if it["fill"] else ''
-                o.append(f'    <path\n        android:pathData="{it["d"]}"{fl}\n        android:strokeColor="{col}"\n        android:strokeAlpha="{it["a"]:.3f}"\n'
-                         f'        android:strokeWidth="{it["w"]:.3f}"\n        android:strokeLineCap="{it["cap"]}"\n        android:strokeLineJoin="{it["join"]}"/>')
+                fl = f'\n{ind}    android:fillColor="{col}"\n{ind}    android:fillAlpha="{it["a"]:.3f}"' if it["fill"] else ''
+                o.append(f'{ind}<path\n{ind}    android:pathData="{it["d"]}"{fl}\n{ind}    android:strokeColor="{col}"\n{ind}    android:strokeAlpha="{it["a"]:.3f}"\n'
+                         f'{ind}    android:strokeWidth="{it["w"]:.3f}"\n{ind}    android:strokeLineCap="{it["cap"]}"\n{ind}    android:strokeLineJoin="{it["join"]}"/>')
+            if it.get("clip"):
+                o.append('    </group>')
         o.append('</vector>')
         return "\n".join(o)
 
@@ -105,91 +124,109 @@ class Icon:
         return cairosvg.svg2png(bytestring=self.svg().encode(), output_width=self.w * S, output_height=self.h * S)
 
 # ------------------------------------------------------------------ Cellular
-def bar_x(i): return (70 - (4 * BAR_W + 3 * BAR_GAP)) / 2 + i * (BAR_W + BAR_GAP)
+BW = BAR_W_REF * K
+PITCH = BAR_PITCH_REF * K
+def bar_x(i): return SIG_X0 + i * PITCH
 
-def signal(n, dim=False):
-    ic = Icon(f"ic_wave_{n}" if not dim else "ic_wave_4", 70, 45)
+def signal(n):
+    ic = Icon(f"ic_wave_{n}", 70, 45)
     for i in range(n):
-        h = BAR_H[i]
-        ic.fill(rrect(bar_x(i), 45 - h, BAR_W, h, BAR_R))
+        h = BAR_H_REF[i] * K
+        ic.fill(rrect(bar_x(i), GLYPH_BOT - h, BW, h, BW / 2))
     return ic
 
 def dual(row, k):
     """row 1 = baris atas, 2 = baris bawah; k = level 0..4 (0 dan 1 -> satu batang menyala, seperti aset lama)"""
     ic = Icon(f"ic_wave_{row}_{k}", 70, 45)
-    n = max(k, 1) if k > 0 else 0
-    if k == 0: n = 1
+    n = 1 if k == 0 else k
     for i in range(n):
         if row == 1:
-            h = DUAL_TOP_H[i]; ic.fill(rrect(bar_x(i), 28 - h, BAR_W, h, BAR_R))
+            h = DUAL_TOP_H[i]; ic.fill(rrect(bar_x(i), 28 - h, BW, h, BW / 2))
         else:
-            h = DUAL_BOT_H[i]; ic.fill(rrect(bar_x(i), 45 - h, BAR_W, h, BAR_R))
+            h = DUAL_BOT_H[i]; w = BW * 0.78; ic.fill(rrect(bar_x(i) + (BW - w) / 2, 45 - h, w, h, w / 2))
     return ic
 
 def dual_bg():
     ic = Icon("ic_dual_wave_background_white", 70, 45)
     for i in range(4):
-        h = DUAL_TOP_H[i]; ic.fill(rrect(bar_x(i), 28 - h, BAR_W, h, BAR_R), a=0.35)
-        h = DUAL_BOT_H[i]; ic.fill(rrect(bar_x(i), 45 - h, BAR_W, h, BAR_R), a=0.35)
+        h = DUAL_TOP_H[i]; ic.fill(rrect(bar_x(i), 28 - h, BW, h, BW / 2), a=0.35)
+        h = DUAL_BOT_H[i]; w = BW * 0.78; ic.fill(rrect(bar_x(i) + (BW - w) / 2, 45 - h, w, h, w / 2), a=0.35)
     return ic
 
 def nosim():
     ic = Icon("ic_wave_nosim", 70, 45)
-    d = 10.5
+    d = BW
     for i in range(4):
-        cx = bar_x(i) + BAR_W / 2
-        ic.fill(f"M{cx-d/2:.3f},{45-d/2:.3f}a{d/2},{d/2} 0 1 0 {d},0a{d/2},{d/2} 0 1 0 {-d},0Z")
+        cx = bar_x(i) + BW / 2
+        cy = GLYPH_BOT - d / 2
+        ic.fill(f"M{cx-d/2:.3f},{cy:.3f}a{d/2:.3f},{d/2:.3f} 0 1 0 {d:.3f},0a{d/2:.3f},{d/2:.3f} 0 1 0 {-d:.3f},0Z")
     return ic
 
 # ------------------------------------------------------------------ Wi-Fi
-def pol(r, ang):  # ang dari vertikal ke atas, searah jarum jam
-    a = math.radians(ang)
-    return WIFI_CX + r * math.sin(a), WIFI_CY - r * math.cos(a)
+def wifi_c():
+    return WIFI_CX, GLYPH_TOP + WIFI_CY_REF * K
+
+def pol(r, ang):
+    cx, cy = wifi_c(); a = math.radians(ang)
+    return cx + r * math.sin(a), cy - r * math.cos(a)
+
+def dot_path():
+    from shapely.geometry import Polygon
+    cx, _ = wifi_c()
+    ay = GLYPH_TOP + DOT_APEX_REF * K
+    R = DOT_R_REF * K
+    pts = [(cx, ay)]
+    for i in range(0, 129):
+        a = math.radians(-DOT_HALF_DEG + 2 * DOT_HALF_DEG * i / 128)
+        pts.append((cx + R * math.sin(a), ay - R * math.cos(a)))
+    r = DOT_ROUND_REF * K
+    poly = Polygon(pts).buffer(-r, resolution=32).buffer(r, resolution=32)
+    co = list(poly.exterior.coords)
+    co = co[::2] if len(co) > 160 else co
+    return "M" + "L".join(f"{x:.3f},{y:.3f}" for x, y in co) + "Z"
 
 def wifi(level):
     ic = Icon(f"sb_wifi_{level}", 64, 45)
-    t = WIFI_T
-    rc3 = WIFI_R_OUT - t / 2
-    rc2 = rc3 - t - WIFI_GAP
-    for lv, rc in ((3, rc3), (2, rc2)):
+    for lv, rc, deg, tt in ((3, ARC1_RC_REF * K, ARC1_DEG, ARC_THICK_REF * K), (2, ARC2_RC_REF * K, ARC2_DEG, ARC2_THICK_REF * K)):
         if level >= lv:
-            th = WIFI_PHI - math.degrees(math.asin((t / 2) / rc))
-            x1, y1 = pol(rc, -th); x2, y2 = pol(rc, th)
-            ic.stroke(f"M{x1:.3f},{y1:.3f}A{rc:.3f},{rc:.3f} 0 0 1 {x2:.3f},{y2:.3f}", t, cap="round")
-    # titik (kipas kecil) dengan sudut membulat
-    r = WIFI_WEDGE_R
-    th = 40.0
-    x1, y1 = pol(r, -th); x2, y2 = pol(r, th)
-    ic.stroke(f"M{WIFI_CX:.3f},{WIFI_CY:.3f}L{x1:.3f},{y1:.3f}A{r:.3f},{r:.3f} 0 0 1 {x2:.3f},{y2:.3f}Z", 4.0, join="round", fill=True)
+            x1, y1 = pol(rc, -deg); x2, y2 = pol(rc, deg)
+            ic.stroke(f"M{x1:.3f},{y1:.3f}A{rc:.3f},{rc:.3f} 0 0 1 {x2:.3f},{y2:.3f}", tt, cap="round")
+    ic.fill(dot_path())
     return ic
 
 # ------------------------------------------------------------------ Baterai
+def body_path():
+    x, y, x2, y2 = BAT_BODY
+    return rrect(x, y, x2 - x, y2 - y, BAT_R)
+
+def cap_path():
+    x0 = BAT_CAP_X0; s = BAT_CAP_W; c = BAT_CAP_CHORD
+    cy = (BAT_BODY[1] + BAT_BODY[3]) / 2
+    R = (c * c / 4 + s * s) / (2 * s)
+    return f"M{x0:.3f},{cy-c/2:.3f}A{R:.3f},{R:.3f} 0 0 1 {x0:.3f},{cy+c/2:.3f}Z"
+
 def bolt_path(cx, cy, w, h):
     pts = [(0.66, 0.0), (0.0, 0.57), (0.40, 0.57), (0.30, 1.0), (1.0, 0.40), (0.58, 0.40)]
     P = [(cx - w / 2 + u * w, cy - h / 2 + v * h) for u, v in pts]
     return "M" + "L".join(f"{x:.3f},{y:.3f}" for x, y in P) + "Z"
 
 def battery_border():
+    """trek badan (redup) + kepala. Nama file lama dipertahankan: ic_battery_border_white"""
     ic = Icon("ic_battery_border_white", 97, 45)
-    x, y, x2, y2 = BAT_BODY
-    o = rrect(x, y, x2 - x, y2 - y, BAT_R)
-    i = rrect(x + BAT_OUTLINE, y + BAT_OUTLINE, x2 - x - 2 * BAT_OUTLINE, y2 - y - 2 * BAT_OUTLINE, BAT_R - BAT_OUTLINE)
-    ic.fill(o + i, a=BAT_ALPHA, evenodd=True)
-    cx, cy, cx2, cy2 = BAT_CAP
-    ic.fill(rrect(cx, cy, cx2 - cx, cy2 - cy, 2.2), a=BAT_ALPHA)
+    ic.fill(body_path(), a=BAT_TRACK_ALPHA)
+    ic.fill(cap_path(), a=BAT_TRACK_ALPHA)
     return ic
 
 def bolt_icon(name, dark=False, fill_n=None):
     ic = Icon(name, 97, 45)
-    if fill_n is not None:
-        l, t, r, b = FILL
-        w = (r - l) * fill_n / 10.0
-        if w > 0.5:
-            ic.fill(rrect(l, t, max(w, FILL_R * 2) if fill_n > 0 else w, b - t, FILL_R), color=GREEN)
-    cx = (FILL[0] + FILL[2]) / 2
+    x, y, x2, y2 = BAT_BODY
+    if fill_n is not None and fill_n > 0:
+        w = (x2 - x) * fill_n / 10.0
+        ic.fill(f"M{x:.3f},{y:.3f}H{x+w:.3f}V{y2:.3f}H{x:.3f}Z", color=GREEN, clip=body_path())
+    cx = (x + x2) / 2
     fg, edge = ("#000000", "#FFFFFF") if dark else ("#FFFFFF", "#000000")
-    d = bolt_path(cx, 22.5, 14.0, 26.0)
-    ic.stroke(d, 2.6, a=0.55, color=edge, join="round", fill=True)
+    d = bolt_path(cx, 22.5, 15.0, 28.0)
+    ic.stroke(d, 2.4, a=0.5, color=edge, join="round", fill=True)
     ic.stroke(d, 1.0, a=1.0, color=fg, join="round", fill=True)
     ic.fill(d, color=fg)
     return ic
@@ -245,24 +282,20 @@ def main():
         open(os.path.join(OUT, "vector", vname(ic.name) + ".xml"), "w").write(ic.xml())
     # pratinjau
     def load(n): return Image.open(io.BytesIO(next(i for i in icons if i.name == n).png())).convert("RGBA")
-    sheet = Image.new("RGBA", (1700, 720), (14, 14, 18, 255))
-    def put(img, x, y, scale=1.0, tint=None):
-        if scale != 1.0: img = img.resize((int(img.width * scale), int(img.height * scale)), Image.LANCZOS)
-        sheet.alpha_composite(img, (x, y)); return img.width
+    def dim(im, f=0.35):
+        a = im.split()[3].point(lambda v: int(v * f)); im = im.copy(); im.putalpha(a); return im
+    sheet = Image.new("RGBA", (1700, 760), (14, 14, 18, 255))
     x = 30
-    # baris 1: sinyal 1-4 (aktif) di atas latar redup
     for k in range(1, 5):
-        bg = load("ic_wave_4"); a = bg.split()[3].point(lambda v: int(v * 0.35)); bg.putalpha(a)
-        sheet.alpha_composite(bg, (x, 30)); sheet.alpha_composite(load(f"ic_wave_{k}"), (x, 30)); x += 300
+        sheet.alpha_composite(dim(load("ic_wave_4")), (x, 30)); sheet.alpha_composite(load(f"ic_wave_{k}"), (x, 30)); x += 300
     x = 30
     for k in range(1, 4):
-        bg = load("sb_wifi_3"); a = bg.split()[3].point(lambda v: int(v * 0.35)); bg.putalpha(a)
-        sheet.alpha_composite(bg, (x, 250)); sheet.alpha_composite(load(f"sb_wifi_{k}"), (x, 250)); x += 280
+        sheet.alpha_composite(dim(load("sb_wifi_3")), (x, 250)); sheet.alpha_composite(load(f"sb_wifi_{k}"), (x, 250)); x += 280
     sheet.alpha_composite(load("ic_location"), (900, 250))
     sheet.alpha_composite(load("ic_wave_nosim"), (1100, 250))
     x = 30
-    for n, nm in ((0, 0), (5, 5), (10, 10)):
-        base = load("ic_battery_border_white"); sheet.alpha_composite(base, (x, 470))
+    for n in (0, 5, 10):
+        sheet.alpha_composite(load("ic_battery_border_white"), (x, 470))
         sheet.alpha_composite(load(f"ic_battery_green_{n}"), (x, 470)); x += 450
     sheet.alpha_composite(load("ic_dual_wave_background_white"), (1380, 470))
     sheet.alpha_composite(load("ic_wave_2_3"), (1380, 470))

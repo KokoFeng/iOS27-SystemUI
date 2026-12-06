@@ -317,20 +317,37 @@ class StatusBarView(ctx: Context) : View(ctx) {
             pct <= 20 -> red
             else -> color
         }
-        val l = x + 10 * sx
-        val r = x + 78 * sx
-        val t = top + 7 * sx
-        val b = top + 38 * sx
+        // iOS 27: badan baterai tanpa garis tepi; isi mengisi seluruh badan (trek redup di PNG), kepala berbentuk segmen lingkaran
+        val l = x + 0.5f * sx
+        val r = x + 87.3f * sx
+        val t = top
+        val b = top + 45f * sx
         val fr = l + (r - l) * f
         if (f > 0f) {
             clip.reset()
-            clip.addRoundRect(RectF(l, t, r, b), 8.5f * sx, 8.5f * sx, Path.Direction.CW)
+            clip.addRoundRect(RectF(l, t, r, b), 12.24f * sx, 12.24f * sx, Path.Direction.CW)
             c.save()
             c.clipPath(clip)
             p.color = fillColor
             p.alpha = a.coerceIn(0, 255)
             c.drawRect(l, t, fr, b, p)
             c.restore()
+        }
+        if (f >= 0.98f) {
+            // kepala ikut padat saat penuh (seperti acuan iOS 27)
+            val cx0 = x + 90.9f * sx
+            val sag = 4.68f * sx
+            val chord = 13.32f * sx
+            val rad = (chord * chord / 4f + sag * sag) / (2f * sag)
+            val cyb = top + 22.5f * sx
+            val ccx = cx0 + sag - rad
+            val th = Math.toDegrees(Math.asin((chord / 2f / rad).toDouble())).toFloat()
+            clip.reset()
+            clip.arcTo(RectF(ccx - rad, cyb - rad, ccx + rad, cyb + rad), -th, 2f * th)
+            clip.close()
+            p.color = fillColor
+            p.alpha = a.coerceIn(0, 255)
+            c.drawPath(clip, p)
         }
         if (boltOverlay) img(c, "icon_charging_white", x, top, w, h, null, a)
 
