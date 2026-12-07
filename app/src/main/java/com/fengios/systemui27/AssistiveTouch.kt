@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -39,7 +41,7 @@ class AssistiveButtonView(ctx: Context) : View(ctx) {
     var onDrag: ((Float, Float) -> Unit)? = null
     var onEnd: ((Boolean) -> Unit)? = null
 
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var dx0 = 0f
     private var dy0 = 0f
     private var moved = false
@@ -47,10 +49,21 @@ class AssistiveButtonView(ctx: Context) : View(ctx) {
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(size, size)
 
+    private var art: Bitmap? = null
+
     override fun onDraw(c: Canvas) {
         val s = 58f * d
         val sc = if (pressed) 0.94f else 1f
         c.scale(sc, sc, s / 2f, s / 2f)
+        var b = art
+        if (b == null) {
+            b = try { BitmapFactory.decodeResource(resources, R.drawable.ic_assistive_touch) } catch (_: Throwable) { null }
+            art = b
+        }
+        if (b != null) {
+            c.drawBitmap(b, null, RectF(0f, 0f, s, s), p)
+            return
+        }
         p.color = Color.argb(150, 62, 62, 66)
         c.drawRoundRect(RectF(0f, 0f, s, s), 17f * d, 17f * d, p)
         p.color = Color.argb(150, 196, 196, 202)
@@ -59,6 +72,11 @@ class AssistiveButtonView(ctx: Context) : View(ctx) {
         c.drawCircle(s / 2f, s / 2f, 17.5f * d, p)
         p.color = Color.argb(245, 214, 214, 220)
         c.drawCircle(s / 2f, s / 2f, 12f * d, p)
+    }
+
+    override fun onDetachedFromWindow() {
+        art?.recycle(); art = null
+        super.onDetachedFromWindow()
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -105,6 +123,42 @@ class AssistiveMenuView(ctx: Context) : View(ctx) {
     private var goneSent = false
     private var lastT = 0L
     private var down = -2
+    private val bmps = HashMap<Int, Bitmap?>()
+    private val bp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    private fun resFor(id: Int): Int = when (id) {
+        0 -> R.drawable.ic_a_notification
+        1 -> R.drawable.ic_a_divice
+        2 -> R.drawable.ic_a_star
+        4 -> R.drawable.ic_a_home
+        5 -> R.drawable.ic_a_controlcenter
+        6 -> R.drawable.ic_a_lock
+        7 -> R.drawable.ic_a_lock_rotate_off
+        19 -> R.drawable.ic_a_lock_rotate_on
+        8 -> R.drawable.ic_a_volume_up
+        9 -> R.drawable.ic_a_volume_down
+        10 -> R.drawable.ic_a_sound_off
+        11 -> R.drawable.ic_a_sound_on
+        14 -> R.drawable.ic_a_recent
+        15 -> R.drawable.ic_a_screenshot
+        17 -> R.drawable.ic_a_power
+        18 -> R.drawable.ic_a_back
+        else -> 0
+    }
+
+    private fun bmp(id: Int): Bitmap? {
+        if (bmps.containsKey(id)) return bmps[id]
+        val r = resFor(id)
+        val b = if (r == 0) null else try { BitmapFactory.decodeResource(resources, r) } catch (_: Throwable) { null }
+        bmps[id] = b
+        return b
+    }
+
+    override fun onDetachedFromWindow() {
+        bmps.values.forEach { it?.recycle() }
+        bmps.clear()
+        super.onDetachedFromWindow()
+    }
 
     private val pw get() = 288f * d
     private val ph get() = 252f * d
@@ -221,6 +275,12 @@ class AssistiveMenuView(ctx: Context) : View(ctx) {
 
     private fun drawIcon(c: Canvas, id: Int, x: Float, y: Float) {
         val k = d
+        val bm = bmp(id)
+        if (bm != null) {
+            val half = 18f * k
+            c.drawBitmap(bm, null, RectF(x - half, y - half, x + half, y + half), bp)
+            return
+        }
         c.save()
         c.translate(x, y)
         s.strokeWidth = 2.4f * k
@@ -536,7 +596,7 @@ class AssistiveTouchController(
             }
             "device" -> {
                 global(6, "Lock\nScreen", 0, 1, AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
-                go(7, "Rotate\nScreen", 0, 2) { closeMenu(); h.postDelayed({ rotate() }, 120) }
+                go(if (rotateOn()) 7 else 19, "Rotate\nScreen", 0, 2) { closeMenu(); h.postDelayed({ rotate() }, 120) }
                 keep(8, "Volume\nUp", 1, 0) { vol.adjust(true) }
                 val silent = am.ringerMode != AudioManager.RINGER_MODE_NORMAL
                 keep(if (silent) 11 else 10, if (silent) "Unmute" else "Mute", 1, 2) { toggleMute(); setPage("device", false) }
@@ -585,6 +645,10 @@ class AssistiveTouchController(
     private fun sos() {
         launch(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")))
     }
+
+    private fun rotateOn(): Boolean = try {
+        Settings.System.getInt(svc.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1) == 1
+    } catch (_: Throwable) { true }
 
     private fun rotate() {
         try {
