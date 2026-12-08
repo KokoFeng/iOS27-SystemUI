@@ -65,6 +65,7 @@ class Act(val type: IslandType) {
     var lines: List<String> = emptyList()
     var full = false
     var held = false
+    var stage = 0                 // pesan: 0 = banner ringkas, 1 = terbuka (isi lengkap + balas)
     var replyIntent: PendingIntent? = null
     var replyRi: android.app.RemoteInput? = null
 
@@ -118,6 +119,10 @@ class Sp(var v: Float, var z: Float = 0.8f, var w: Float = 18f) {
 
 /** Jembatan antara sumber data (listener notifikasi, receiver) dan mesin island yang hidup di StatusBarView. */
 object IslandBus {
+    /** dipanggil mesin island saat aktivitas panggilan berubah; layar panggilan penuh ikut menyinkronkan diri */
+    @Volatile var callSync: (() -> Unit)? = null
+    /** island panggilan diketuk: true = layar panggilan penuh dibuka (bukan aplikasi telepon) */
+    @Volatile var callOpen: ((Act) -> Boolean)? = null
     @Volatile var engine: IslandEngine? = null
     @Volatile var cfg: Cfg? = null
     @Volatile var fgPkg = ""

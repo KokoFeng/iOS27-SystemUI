@@ -401,7 +401,7 @@ object IslandSources {
         val existed = e.has(IslandType.MESSAGE)
         val a = e.obtain(IslandType.MESSAGE)
         val keep = existed && a.held && a.key == sbn.key   // user sedang membaca/membalas: jangan reset
-        if (!keep) { a.held = false; a.full = false; a.pic = null }
+        if (!keep) { a.held = false; a.full = false; a.pic = null; a.stage = 0 }
         a.key = sbn.key; a.src = "notif"; a.pkg = sbn.packageName
         a.title = title
         a.text = text

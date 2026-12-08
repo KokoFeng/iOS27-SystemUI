@@ -61,6 +61,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private lateinit var edge: EdgeBackController
     private lateinit var vol: VolumeHudController
     private lateinit var at: AssistiveTouchController
+    private lateinit var callScr: CallScreenController
     private var statusPx = 0
     private var slp: WindowManager.LayoutParams? = null
 
@@ -128,6 +129,8 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         vol = VolumeHudController(this, cfg, wm)
         vol.register()
         at = AssistiveTouchController(this, cfg, wm, vol)
+        callScr = CallScreenController(this, cfg, wm)
+        callScr.register()
         islandTouch = IslandTouchController(this, wm)
         islandReply = IslandReplyController(this, wm)
         islandReply.onSend = { a, t ->
@@ -190,6 +193,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         if (::top.isInitialized) top.remove()
         if (::edge.isInitialized) edge.remove()
         if (::at.isInitialized) at.remove()
+        if (::callScr.isInitialized) callScr.destroy()
         if (::vol.isInitialized) vol.destroy()
         sv = null
         if (::cfg.isInitialized) restoreStock()
@@ -203,6 +207,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     override fun onSharedPreferenceChanged(sp: SharedPreferences, key: String?) {
         if (key == "permTick") { unregisterTel(); registerTel() }
         if (key == "testTick") { h.post { sv?.playCharge(batPct) }; return }
+        if (key == "demoCall") { h.post { if (::callScr.isInitialized) callScr.demo() }; return }
         if (key == "demoVolume") { h.post { if (::vol.isInitialized) vol.demo() }; return }
         if (key == "demoIsland") {
             val t = cfg.sp.getString("demoIsland", "")?.substringBefore(':').orEmpty()
@@ -410,7 +415,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private val ticker = object : Runnable {
         override fun run() {
             if (!Guard.ok(this@IosSystemService)) {
-                nav.remove(); top.remove(); edge.remove(); vol.remove(); at.remove()
+                nav.remove(); top.remove(); edge.remove(); vol.remove(); at.remove(); callScr.remove()
                 sv?.let { runCatching { wm.removeView(it) } }; sv = null
                 disableSelf(); return
             }

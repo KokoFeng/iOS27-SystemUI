@@ -86,4 +86,8 @@ class Cfg(ctx: Context) {
     val atIdle get() = i("atIdle", 45)           // opasitas tombol saat diam (%)
     val atSide get() = i("atSide", 0)            // 0 = kiri, 1 = kanan
     val atY get() = i("atY", 62)                 // persen tinggi layar
+
+    // layar panggilan penuh
+    val callFull get() = b("callFull", true)
+    val callLockedOnly get() = b("callLockedOnly", false)
 }

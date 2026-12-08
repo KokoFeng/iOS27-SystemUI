@@ -116,10 +116,12 @@ class IslandEngine(private val v: View, font: Typeface) {
         }
         dirty = true
         v.invalidate()
+        if (a.type == IslandType.CALL_IN || a.type == IslandType.CALL) IslandBus.callSync?.invoke()
     }
 
     fun end(t: IslandType) {
         if (acts.removeAll { it.type == t }) { dirty = true; v.invalidate() }
+        if (t == IslandType.CALL_IN || t == IslandType.CALL) IslandBus.callSync?.invoke()
     }
 
     fun clear() {
@@ -139,7 +141,7 @@ class IslandEngine(private val v: View, font: Typeface) {
         val it = acts.iterator()
         while (it.hasNext()) {
             val a = it.next()
-            if (a.endAt in 1..now) { it.remove(); dirty = true }
+            if (a.endAt in 1..now) { it.remove(); dirty = true; if (a.type == IslandType.CALL_IN || a.type == IslandType.CALL) IslandBus.callSync?.invoke() }
         }
         for (a in acts) if (a.exp && a.collapseAt in 1..now) { a.exp = false; a.collapseAt = 0L; dirty = true }
         pinned?.let { if (!acts.contains(it)) { pinned = null; dirty = true } }
@@ -398,6 +400,17 @@ class IslandEngine(private val v: View, font: Typeface) {
                 if (was == 2) { pinned = side ?: sideShown; haptic(); dirty = true; v.invalidate(); return true }
                 val m = main ?: return true
                 if (id != null) { action(m, id, x); return true }
+                if (m.type == IslandType.MESSAGE && m.exp && m.stage == 0) {
+                    // ketuk pertama pada banner: buka isi lengkap, lalu kolom balas
+                    haptic(); m.stage = 1; m.held = true; m.endAt = 0L; m.collapseAt = 0L
+                    dirty = true; v.invalidate()
+                    if (m.canReply && onReplyOpen != null) {
+                        v.postDelayed({
+                            if (main === m && m.stage == 1 && replyAct == null) { replyAct = m; onReplyOpen?.invoke(m, RectF(mainB)) }
+                        }, 320)
+                    }
+                    return true
+                }
                 if (m.exp && m.type.canExpand) { openApp(m); dismiss(m) }
                 else if (m.type.canExpand) { haptic(); setExpanded(m, true) }
                 else openApp(m)
@@ -410,6 +423,7 @@ class IslandEngine(private val v: View, font: Typeface) {
 
     private fun openApp(a: Act) {
         haptic()
+        if (a.type == IslandType.CALL && IslandBus.callOpen?.invoke(a) == true) return
         if (a.open != null) { runCatching { a.open!!.send() }; return }
         if (a.pkg.isEmpty()) return
         runCatching {

@@ -412,6 +412,8 @@ class StatusBarView(ctx: Context) : View(ctx) {
     }
 
     /** lebar tambahan island saat mengembang (total, kedua sisi) */
+    private fun sm01(x: Float) = x.coerceIn(0f, 1f)
+
     private fun islandExt(w: Float, iW: Float) = minOf(dp(124f), (w - iW) * 0.5f - dp(12f))
 
     private fun drawContent(c: Canvas, w: Float) {
@@ -433,6 +435,8 @@ class StatusBarView(ctx: Context) : View(ctx) {
         val rightStart = rightStart0 + shiftR
         // saat island membuka lebar (expanded) elemen status bar memudar
         val fade = if (showIsland) isl.elementFade else 1f
+        // ikon jaringan & Wi-Fi tersembunyi saat island melebar (khusus animasi status bar aktif)
+        val wide = if (showIsland && animate) sm01((isl.curW - iW) / dp(36f)) else 0f
         val fadeLayer = fade < 0.995f
         if (fadeLayer) c.saveLayerAlpha(0f, 0f, w, statusH + dp(4f), (255 * fade.coerceIn(0f, 1f)).toInt())
 
@@ -571,7 +575,8 @@ class StatusBarView(ctx: Context) : View(ctx) {
         val top = cy - hh / 2
         if (cl(8) > 0f) {
             val cxm = x + sigW * cl(8) / 2
-            pop(c, 8, cxm, cy) { al ->
+            pop(c, 8, cxm, cy) { al0 ->
+                val al = (al0 * (1f - wide)).toInt()
                 val sx0 = cxm - sigW / 2
                 if (signal2 > -2) {
                     img(c, "ic_dual_wave_background_white", sx0, top, sigW, hh, iconColor, al)
@@ -595,7 +600,8 @@ class StatusBarView(ctx: Context) : View(ctx) {
         // wifi
         if (cl(6) > 0f) {
             val cxm = x + wifiW * cl(6) / 2
-            pop(c, 6, cxm, cy) { al ->
+            pop(c, 6, cxm, cy) { al0 ->
+                val al = (al0 * (1f - wide)).toInt()
                 val wx = cxm - wifiW / 2
                 img(c, "sb_wifi_3", wx, top, wifiW, hh, iconColor, min(al, 90))
                 img(c, "sb_wifi_${wifi.coerceIn(1, 3)}", wx, top, wifiW, hh, iconColor, al)
@@ -605,7 +611,8 @@ class StatusBarView(ctx: Context) : View(ctx) {
         // jenis jaringan (5G / LTE)
         if (cl(7) > 0f) {
             val cxm = x + netW * cl(7) / 2
-            pop(c, 7, cxm, cy) { al ->
+            pop(c, 7, cxm, cy) { al0 ->
+                val al = (al0 * (1f - wide)).toInt()
                 np.color = iconColor; np.alpha = al
                 np.textAlign = Paint.Align.CENTER
                 c.drawText(netType, cxm, ny, np)

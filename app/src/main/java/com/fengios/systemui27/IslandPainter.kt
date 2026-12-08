@@ -2,6 +2,7 @@ package com.fengios.systemui27
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -22,6 +23,7 @@ import kotlin.math.sin
 
 /** Menggambar isi tiap aktivitas: compact, minimal, expanded. Semua ikon digambar dengan vektor (tanpa aset tambahan). */
 class IslandPainter(ctx: Context, private val font: Typeface, private val eng: IslandEngine) {
+    private val res = ctx.resources
     private val d = ctx.resources.displayMetrics.density
     private fun dp(x: Float) = x * d
     private fun sm(x: Float) = x.coerceIn(0f, 1f)
@@ -106,7 +108,14 @@ class IslandPainter(ctx: Context, private val font: Typeface, private val eng: I
         return h.coerceIn(dp(90f), if (a.full) dp(300f) else dp(180f))
     }
 
+    /** banner ringkas pesan: avatar + nama + maksimal 2 baris isi */
+    private fun bannerLines(a: Act, w: Float): List<String> {
+        val tx = dp(18f) + dp(22f) * 2 + dp(12f)
+        return wrap(a.text, dp(15f), w - tx - dp(18f), 2)
+    }
+
     private fun msgHeight(a: Act, w: Float): Float {
+        if (a.stage == 0) return dp(62f) + max(1, bannerLines(a, w).size) * dp(21f) + dp(8f)
         val maxW = w - dp(36f)
         val body = msgBody(a, maxW)
         var h = dp(96f) + max(1, body.size) * dp(21f) + dp(8f)
@@ -230,15 +239,33 @@ class IslandPainter(ctx: Context, private val font: Typeface, private val eng: I
 
     // ------------------------------------------------------------------ ikon vektor
 
+    // ikon dari aset user (PNG putih/abu): ikon telepon, lonceng senyap, AirPods
+    private val iconCache = HashMap<Int, Bitmap?>()
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    private fun iconBmp(id: Int): Bitmap? =
+        iconCache.getOrPut(id) { try { BitmapFactory.decodeResource(res, id) } catch (_: Throwable) { null } }
+
+    /** gambar ikon PNG muat dalam kotak size x size; col != null = diwarnai (SRC_IN) */
+    private fun drawIcon(c: Canvas, id: Int, cx: Float, cy: Float, size: Float, col: Int?, a: Float, rot: Float = 0f, wScale: Float = 1f) {
+        val bm = iconBmp(id) ?: return
+        val k = size / max(bm.width, bm.height).toFloat()
+        c.save()
+        c.translate(cx, cy)
+        if (rot != 0f) c.rotate(rot)
+        c.scale(k * wScale, k)
+        iconPaint.colorFilter = if (col != null) PorterDuffColorFilter(col, PorterDuff.Mode.SRC_IN) else null
+        iconPaint.alpha = (255f * a.coerceIn(0f, 1f)).toInt()
+        c.drawBitmap(bm, -bm.width / 2f, -bm.height / 2f, iconPaint)
+        iconPaint.colorFilter = null
+        iconPaint.alpha = 255
+        c.restore()
+    }
+
+    /** rot sekitar 0 = gagang diturunkan (tombol tolak/akhiri); selain itu telepon biasa, rot dipakai untuk getar */
     private fun handset(c: Canvas, cx: Float, cy: Float, size: Float, col: Int, a: Float, rot: Float) {
-        glyph(c, cx, cy, size / 1.7f, rot) {
-            setC(sp, col, a); sp.strokeWidth = 0.36f
-            path.rewind(); path.moveTo(-0.58f, 0.28f); path.cubicTo(-0.58f, -0.46f, 0.58f, -0.46f, 0.58f, 0.28f)
-            c.drawPath(path, sp)
-            setC(p, col, a)
-            rf.set(-0.8f, 0.1f, -0.36f, 0.62f); c.drawRoundRect(rf, 0.14f, 0.14f, p)
-            rf.set(0.36f, 0.1f, 0.8f, 0.62f); c.drawRoundRect(rf, 0.14f, 0.14f, p)
-        }
+        if (abs(rot) < 45f) drawIcon(c, com.fengios.systemui27.R.drawable.ic_phone_down, cx, cy, size * 1.12f, col, a)
+        else drawIcon(c, com.fengios.systemui27.R.drawable.ic_phone, cx, cy, size * 0.98f, col, a, rot + 135f)
     }
 
     private fun mic(c: Canvas, cx: Float, cy: Float, size: Float, col: Int, a: Float) {
@@ -251,27 +278,11 @@ class IslandPainter(ctx: Context, private val font: Typeface, private val eng: I
         }
     }
 
+    /** lonceng: slash 0 = bunyi, 1 = senyap (transisi silang-pudar antara dua ikon) */
     private fun bell(c: Canvas, cx: Float, cy: Float, size: Float, col: Int, a: Float, rot: Float, slash: Float) {
-        glyph(c, cx, cy - size * 0.04f, size / 1.7f, rot) {
-            setC(p, col, a)
-            path.rewind()
-            path.moveTo(-0.75f, 0.4f); path.lineTo(0.75f, 0.4f)
-            path.cubicTo(0.45f, 0.3f, 0.5f, -0.1f, 0.4f, -0.3f)
-            path.cubicTo(0.3f, -0.65f, -0.3f, -0.65f, -0.4f, -0.3f)
-            path.cubicTo(-0.5f, -0.1f, -0.45f, 0.3f, -0.75f, 0.4f)
-            path.close()
-            c.drawPath(path, p)
-            c.drawCircle(0f, 0.64f, 0.17f, p)
-            c.drawCircle(0f, -0.7f, 0.1f, p)
-            if (slash > 0.01f) {
-                val ex = -0.8f + 1.6f * slash
-                val ey = -0.8f + 1.7f * slash
-                sp.strokeWidth = 0.34f; setC(sp, Color.BLACK, a)
-                c.drawLine(-0.8f, -0.8f, ex, ey, sp)
-                sp.strokeWidth = 0.15f; setC(sp, col, a)
-                c.drawLine(-0.8f, -0.8f, ex, ey, sp)
-            }
-        }
+        val sl = slash.coerceIn(0f, 1f)
+        if (sl < 0.99f) drawIcon(c, com.fengios.systemui27.R.drawable.ic_a_sound_on, cx, cy, size * 1.02f, col, a * (1f - sl), rot)
+        if (sl > 0.01f) drawIcon(c, com.fengios.systemui27.R.drawable.ic_a_sound_off, cx, cy, size * 1.02f, col, a * sl, rot)
     }
 
     private fun arrowDown(c: Canvas, cx: Float, cy: Float, size: Float, col: Int, a: Float) {
@@ -298,14 +309,7 @@ class IslandPainter(ctx: Context, private val font: Typeface, private val eng: I
     }
 
     private fun earbuds(c: Canvas, cx: Float, cy: Float, size: Float, col: Int, a: Float) {
-        glyph(c, cx, cy, size / 1.7f) {
-            setC(p, col, a)
-            for (sx in floatArrayOf(-1f, 1f)) {
-                c.drawCircle(sx * 0.5f, -0.3f, 0.34f, p)
-                rf.set(sx * 0.5f - 0.1f, -0.3f, sx * 0.5f + 0.1f, 0.78f)
-                c.drawRoundRect(rf, 0.1f, 0.1f, p)
-            }
-        }
+        drawIcon(c, com.fengios.systemui27.R.drawable.ic_airpods_pro, cx, cy, size * 1.08f, null, a)
     }
 
     private fun headphones(c: Canvas, cx: Float, cy: Float, size: Float, col: Int, a: Float) {
@@ -730,7 +734,23 @@ class IslandPainter(ctx: Context, private val font: Typeface, private val eng: I
         c.restore()
     }
 
+    private fun exBanner(c: Canvas, a: Act) {
+        val pad = dp(18f)
+        val rr = dp(22f)
+        val cyc = T + dp(58f)
+        avatar(c, L + pad + rr, cyc, rr, a, AL)
+        appBadge(c, a, L + pad + rr + rr * 0.72f, cyc + rr * 0.72f, dp(17f), AL)
+        val tx = L + pad + rr * 2 + dp(12f)
+        txt(c, a.title, tx, T + dp(48f), dp(17f), WHITE, AL, Paint.Align.LEFT, R - pad - tx)
+        var y = T + dp(72f)
+        for (ln in bannerLines(a, R - L)) {
+            txt(c, ln, tx, y, dp(15f), Color.parseColor("#E5E5EA"), AL, Paint.Align.LEFT, R - pad - tx)
+            y += dp(21f)
+        }
+    }
+
     private fun exMessage(c: Canvas, a: Act) {
+        if (a.stage == 0) { exBanner(c, a); return }
         val pad = dp(18f)
         val cyc = T + dp(58f)
         val rr = dp(22f)

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
@@ -443,6 +444,10 @@ class MainActivity : Activity() {
         val ga = kit.group(col)
         kit.row(ga, 17, c("#636366"), "AssistiveTouch", kit.valueChevron(onOff(cfg.atouch)), { push(pageAssistive()) })
 
+        kit.header(col, "Panggilan")
+        val gcl = kit.group(col)
+        kit.row(gcl, 4, c("#34C759"), "Layar Panggilan", kit.valueChevron(onOff(cfg.callFull)), { push(pageCall()) })
+
         kit.header(col, "Lainnya")
         val g4 = kit.group(col)
         kit.row(g4, 7, c("#8E8E93"), "Lanjutan", kit.valueChevron(""), { push(pageAdvanced()) })
@@ -673,6 +678,55 @@ class MainActivity : Activity() {
         val g2 = kit.group(col)
         kit.sliderRow(g2, "Opasitas saat diam", 20, 100, cfg.atIdle, "%") { cfg.put("atIdle", it) }
         kit.footer(col, "Rotate Screen mengubah putar otomatis dan butuh izin \"Ubah pengaturan sistem\" untuk app ini (akan dibuka otomatis saat pertama dipakai). Tombol Siri membuka asisten suara bawaan perangkat; SOS membuka pemanggil ke 112.")
+    }
+
+
+    private fun pageCall(): View = page("Layar Panggilan", "System UI") { col ->
+        val g = kit.group(col)
+        kit.switchRow(g, 4, c("#34C759"), "Layar panggilan penuh", cfg.callFull) { cfg.put("callFull", it) }
+        kit.switchRow(g, 4, c("#34C759"), "Hanya saat layar terkunci", cfg.callLockedOnly) { cfg.put("callLockedOnly", it) }
+        kit.footer(col, "Panggilan masuk (telepon biasa, WhatsApp, dan aplikasi lain yang memakai notifikasi panggilan) tampil layar penuh: geser tombol putih untuk menjawab. Tombol Kembali (gesture atau tombol bawah) menolak panggilan masuk atau mengakhiri panggilan. Setelah dijawab dari layar ini, tampil layar panggilan berlangsung; ketuk bagian atasnya untuk memperkecil, dan ketuk pulau panggilan di status bar untuk membukanya lagi.")
+        kit.header(col, "Wallpaper")
+        val g2 = kit.group(col)
+        kit.row(g2, 4, c("#0A84FF"), "Pilih wallpaper", null, { pickCallBg() }, pal.blue)
+        kit.row(g2, 4, c("#FF3B30"), "Hapus wallpaper", null, {
+            java.io.File(filesDir, "call_bg.jpg").delete()
+            cfg.put("callBgVer", cfg.i("callBgVer", 0) + 1)
+        }, pal.blue)
+        kit.footer(col, "Wallpaper dipakai di layar panggilan masuk dan berlangsung untuk semua aplikasi, termasuk WhatsApp. Tanpa wallpaper dipakai latar gradasi.")
+        kit.header(col, "Coba")
+        val g3 = kit.group(col)
+        kit.row(g3, 4, c("#34C759"), "Tampilkan panggilan masuk", null, {
+            cfg.sp.edit().putLong("demoCall", System.currentTimeMillis()).apply()
+        }, pal.blue)
+        kit.footer(col, "Pastikan layanan aksesibilitas aktif. Geser untuk menjawab lalu lihat layar berlangsung; tekan Kembali untuk menutup.")
+    }
+
+    private fun pickCallBg() {
+        val i = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) }
+        try { startActivityForResult(Intent.createChooser(i, "Pilih wallpaper"), 4711) } catch (_: Throwable) {}
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 4711 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        Thread {
+            try {
+                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
+                var ss = 1
+                while (o.outWidth / ss > 1440 || o.outHeight / ss > 2560) ss *= 2
+                val bm = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = ss }) }
+                if (bm != null) {
+                    java.io.FileOutputStream(java.io.File(filesDir, "call_bg.jpg")).use { bm.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                    bm.recycle()
+                    runOnUiThread { cfg.put("callBgVer", cfg.i("callBgVer", 0) + 1) }
+                }
+            } catch (_: Throwable) {
+            }
+        }.start()
     }
 
     private fun pageVolume(): View = page("Volume", "System UI") { col ->
