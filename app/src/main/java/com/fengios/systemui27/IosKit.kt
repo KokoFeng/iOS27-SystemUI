@@ -308,12 +308,12 @@ class IosKit(val ctx: Context, val pal: Pal) {
 
     fun tv(text: String, sp: Float, color: Int, medium: Boolean = false): TextView =
         TextView(ctx).apply {
-            this.text = text; textSize = sp; setTextColor(color); typeface = sans(medium)
+            this.text = Lang.tr(text); textSize = sp; setTextColor(color); typeface = sans(medium)
             includeFontPadding = false
         }
 
     fun header(parent: LinearLayout, text: String) {
-        parent.addView(tv(text.uppercase(), 13f, pal.sec).apply { setPadding(dp(32), dp(26), dp(16), dp(7)) })
+        parent.addView(tv(Lang.tr(text).uppercase(), 13f, pal.sec).apply { setPadding(dp(32), dp(26), dp(16), dp(7)) })
     }
 
     fun footer(parent: LinearLayout, text: String): TextView {

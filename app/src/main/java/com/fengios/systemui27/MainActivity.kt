@@ -59,6 +59,7 @@ class MainActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         cfg = Cfg(this)
+        Lang.update(cfg)
         pal = Pal(this)
         kit = IosKit(this, pal)
         window.statusBarColor = pal.bg
@@ -115,14 +116,14 @@ class MainActivity : Activity() {
     private fun refreshState() {
         val on = accOn()
         setupStatus?.let {
-            it.text = if (on) "Layanan aktif" else "Layanan belum aktif"
+            it.text = Lang.tr(if (on) "Layanan aktif" else "Layanan belum aktif")
             it.setTextColor(if (on) pal.green else c("#FF9F0A"))
         }
-        (accRight?.getChildAt(0) as? TextView)?.text = if (on) "Aktif" else "Mati"
-        (permRight?.getChildAt(0) as? TextView)?.text = if (permOn()) "Diizinkan" else "Belum"
-        (advRight?.getChildAt(0) as? TextView)?.text = if (advOn()) "Diizinkan" else "Belum"
-        (notifRight?.getChildAt(0) as? TextView)?.text = if (notifOn()) "Aktif" else "Belum"
-        profileSub?.text = if (on) "Layanan aktif" else "Layanan belum aktif"
+        (accRight?.getChildAt(0) as? TextView)?.text = Lang.tr(if (on) "Aktif" else "Mati")
+        (permRight?.getChildAt(0) as? TextView)?.text = Lang.tr(if (permOn()) "Diizinkan" else "Belum")
+        (advRight?.getChildAt(0) as? TextView)?.text = Lang.tr(if (advOn()) "Diizinkan" else "Belum")
+        (notifRight?.getChildAt(0) as? TextView)?.text = Lang.tr(if (notifOn()) "Aktif" else "Belum")
+        profileSub?.text = Lang.tr(if (on) "Layanan aktif" else "Layanan belum aktif")
     }
 
     // ==================================================================== ANTI-MODIFIKASI
@@ -174,7 +175,7 @@ class MainActivity : Activity() {
 
     private fun capsule(text: String, primary: Boolean, click: () -> Unit): TextView =
         TextView(this).apply {
-            this.text = text
+            this.text = Lang.tr(text)
             textSize = 17f
             gravity = Gravity.CENTER
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -227,12 +228,27 @@ class MainActivity : Activity() {
 
         when (i) {
             0 -> {
-                val g = kit.tv(greets[0], 60f, pal.label).apply {
+                val g = kit.tv(greets[if (Lang.english) 1 else 0], 60f, pal.label).apply {
                     typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL); gravity = Gravity.CENTER
                 }
                 mid.addView(g)
                 mid.addView(body("iOS 27 System UI").apply { setPadding(0, dp(16), 0, 0) })
-                var n = 0
+                val lr = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(30), 0, 0) }
+                for ((v, name) in listOf(1 to "Bahasa Indonesia", 2 to "English")) {
+                    val sel = Lang.english == (v == 2)
+                    lr.addView(TextView(this).apply {
+                        text = name; textSize = 15f; gravity = Gravity.CENTER
+                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                        setPadding(dp(18), dp(10), dp(18), dp(10))
+                        setTextColor(if (sel) Color.WHITE else pal.blue)
+                        background = GradientDrawable().apply {
+                            setColor(if (sel) pal.blue else Color.TRANSPARENT); setStroke(dp(1), pal.blue); cornerRadius = dp(20).toFloat()
+                        }
+                        setOnClickListener { cfg.put("lang", v); Lang.update(cfg); showSetup(0, true) }
+                    }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(5); marginEnd = dp(5) })
+                }
+                mid.addView(lr)
+                var n = if (Lang.english) 1 else 0
                 val r = object : Runnable {
                     override fun run() {
                         g.animate().alpha(0f).setDuration(350).withEndAction {
@@ -345,7 +361,7 @@ class MainActivity : Activity() {
         val hair = View(this).apply { setBackgroundColor(pal.sep); alpha = 0f }
         bar.addView(hair, FrameLayout.LayoutParams(-1, 1).apply { gravity = Gravity.BOTTOM })
         if (parent != null) {
-            bar.addView(kit.tv("‹  $parent", 17f, pal.blue).apply {
+            bar.addView(kit.tv("‹  ${Lang.tr(parent)}", 17f, pal.blue).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(16), 0, dp(24), 0)
                 setOnClickListener { pop() }
@@ -444,12 +460,21 @@ class MainActivity : Activity() {
         val ga = kit.group(col)
         kit.row(ga, 17, c("#636366"), "AssistiveTouch", kit.valueChevron(onOff(cfg.atouch)), { push(pageAssistive()) })
 
+        kit.header(col, "Pusat Notifikasi & Kontrol")
+        val gpn = kit.group(col)
+        kit.row(gpn, 4, c("#5E5CE6"), "Panel iOS 27", kit.valueChevron(onOff(cfg.panels)), { push(pagePanels()) })
+
         kit.header(col, "Panggilan")
         val gcl = kit.group(col)
         kit.row(gcl, 4, c("#34C759"), "Layar Panggilan", kit.valueChevron(onOff(cfg.callFull)), { push(pageCall()) })
 
         kit.header(col, "Lainnya")
         val g4 = kit.group(col)
+        kit.row(g4, -1, 0, "Bahasa / Language", kit.valueChevron(when (cfg.i("lang", 0)) { 1 -> "Bahasa Indonesia"; 2 -> "English"; else -> "Auto" }), {
+            cfg.put("lang", (cfg.i("lang", 0) + 1) % 3)
+            Lang.update(cfg)
+            recreate()
+        })
         kit.row(g4, 7, c("#8E8E93"), "Lanjutan", kit.valueChevron(""), { push(pageAdvanced()) })
         // opsi paling bawah
         val gc = kit.group(col)
@@ -669,6 +694,14 @@ class MainActivity : Activity() {
         col.addView(wrap, LinearLayout.LayoutParams(-1, -2))
     }
 
+
+
+    private fun pagePanels(): View = page("Panel iOS 27", "System UI") { col ->
+        val g = kit.group(col)
+        kit.switchRow(g, 4, c("#5E5CE6"), "Pakai panel iOS 27", cfg.panels) { cfg.put("panels", it) }
+        kit.footer(col, "Tarik turun dari kiri atau tengah status bar untuk Pusat Notifikasi, dari kanan untuk Pusat Kontrol. Latar layar membesar, memburam, dan menggelap mengikuti tarikan. Usap ke atas atau tekan Kembali untuk menutup.")
+        kit.footer(col, "Notifikasi: ketuk tumpukan untuk membuka, usap kartu ke kiri untuk Hide / Clear, ketuk “tersembunyi” untuk menampilkan lagi. Kontrol: kecerahan butuh izin “Ubah pengaturan sistem”; Wi-Fi, Bluetooth, mode pesawat dan sejenisnya membuka panel pengaturan Android karena aplikasi tidak boleh mengubahnya langsung.")
+    }
 
     private fun pageAssistive(): View = page("AssistiveTouch", "System UI") { col ->
         val g = kit.group(col)

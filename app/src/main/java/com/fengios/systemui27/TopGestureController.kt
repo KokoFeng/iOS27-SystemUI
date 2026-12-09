@@ -28,6 +28,10 @@ class TopGestureController(
         var onMoveY: ((Float) -> Unit)? = null
         var onUp: (() -> Unit)? = null
         var onTrigger: ((Boolean) -> Unit)? = null
+        var onPanelMove: ((Float) -> Unit)? = null
+        var onPanelUp: ((Float) -> Unit)? = null
+        var panelActive = false
+        private var vt: android.view.VelocityTracker? = null
         private var x0 = 0f
         private var y0 = 0f
         private var fired = false
@@ -35,21 +39,32 @@ class TopGestureController(
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { x0 = e.rawX; y0 = e.rawY; fired = false; onDown?.invoke(e.rawX) }
+                MotionEvent.ACTION_DOWN -> { x0 = e.rawX; y0 = e.rawY; fired = false; panelActive = false; vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt?.addMovement(e); onDown?.invoke(e.rawX) }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = e.rawY - y0
+                    vt?.addMovement(e)
                     onMoveY?.invoke(dy)
+                    if (panelActive) onPanelMove?.invoke(dy)
                     if (!fired && dy > 20f * d && abs(e.rawX - x0) < dy * 1.6f) {
                         fired = true
                         onTrigger?.invoke(x0 > resources.displayMetrics.widthPixels * 0.62f)
                     }
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onUp?.invoke()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (panelActive) {
+                        vt?.addMovement(e); vt?.computeCurrentVelocity(1000)
+                        onPanelUp?.invoke(vt?.yVelocity ?: 0f)
+                        panelActive = false
+                    }
+                    vt?.recycle(); vt = null
+                    onUp?.invoke()
+                }
             }
             return true
         }
     }
 
+    var panels: PanelController? = null
     private var view: TouchView? = null
     private var lp: WindowManager.LayoutParams? = null
 
@@ -76,11 +91,17 @@ class TopGestureController(
             v.onDown = { _ -> if (cfg.haptic) v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
             v.onMoveY = { dy -> status()?.pullBy(rubber(dy.coerceAtLeast(0f), 18f * dens) * 0.55f) }
             v.onUp = { status()?.springBack() }
+            v.onPanelMove = { dy -> panels?.drag(dy) }
+            v.onPanelUp = { vy -> panels?.release(vy) }
             v.onTrigger = { right ->
                 if (cfg.haptic) v.performHapticFeedback(
                     if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.KEYBOARD_TAP
                 )
-                svc.performGlobalAction(
+                val pc = panels
+                if (cfg.panels && pc != null) {
+                    v.panelActive = true
+                    pc.begin(right)
+                } else svc.performGlobalAction(
                     if (right) AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
                     else AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
                 )

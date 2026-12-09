@@ -120,7 +120,7 @@ class CallScreenView(ctx: Context) : View(ctx) {
         tp.isFakeBoldText = bold
         tp.color = col
         tp.alpha = (Color.alpha(col) * a.coerceIn(0f, 1f)).toInt()
-        c.drawText(s, x, y, tp)
+        c.drawText(Lang.tr(s), x, y, tp)
         tp.isFakeBoldText = false
     }
 

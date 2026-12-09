@@ -62,6 +62,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private lateinit var vol: VolumeHudController
     private lateinit var at: AssistiveTouchController
     private lateinit var callScr: CallScreenController
+    private lateinit var panelCtl: PanelController
     private var statusPx = 0
     private var slp: WindowManager.LayoutParams? = null
 
@@ -130,6 +131,9 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         vol.register()
         at = AssistiveTouchController(this, cfg, wm, vol)
         callScr = CallScreenController(this, cfg, wm)
+        panelCtl = PanelController(this, cfg, wm)
+        top.panels = panelCtl
+        Lang.update(cfg)
         callScr.register()
         islandTouch = IslandTouchController(this, wm)
         islandReply = IslandReplyController(this, wm)
@@ -194,6 +198,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
         if (::edge.isInitialized) edge.remove()
         if (::at.isInitialized) at.remove()
         if (::callScr.isInitialized) callScr.destroy()
+        if (::panelCtl.isInitialized) panelCtl.remove()
         if (::vol.isInitialized) vol.destroy()
         sv = null
         if (::cfg.isInitialized) restoreStock()
@@ -205,6 +210,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private val applyRun = Runnable { applyAll() }
 
     override fun onSharedPreferenceChanged(sp: SharedPreferences, key: String?) {
+        if (key == "lang") Lang.update(cfg)
         if (key == "permTick") { unregisterTel(); registerTel() }
         if (key == "testTick") { h.post { sv?.playCharge(batPct) }; return }
         if (key == "demoCall") { h.post { if (::callScr.isInitialized) callScr.demo() }; return }
@@ -415,7 +421,7 @@ class IosSystemService : AccessibilityService(), SharedPreferences.OnSharedPrefe
     private val ticker = object : Runnable {
         override fun run() {
             if (!Guard.ok(this@IosSystemService)) {
-                nav.remove(); top.remove(); edge.remove(); vol.remove(); at.remove(); callScr.remove()
+                nav.remove(); top.remove(); edge.remove(); vol.remove(); at.remove(); callScr.remove(); panelCtl.remove()
                 sv?.let { runCatching { wm.removeView(it) } }; sv = null
                 disableSelf(); return
             }

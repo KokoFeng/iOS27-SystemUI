@@ -90,4 +90,7 @@ class Cfg(ctx: Context) {
     // layar panggilan penuh
     val callFull get() = b("callFull", true)
     val callLockedOnly get() = b("callLockedOnly", false)
+
+    // panel iOS 27 (Notification Center + Control Center)
+    val panels get() = b("panels", true)
 }
