@@ -41,7 +41,13 @@ jobs:
           echo "KS_ALIAS=feng" >> "$GITHUB_ENV"
 
       - name: Build signed release APK
-        run: gradle assembleRelease --no-daemon -PCERT_SHA256=${{ steps.cert.outputs.hash }}
+        run: |
+          for i in 1 2 3; do
+            gradle assembleRelease --no-daemon -PCERT_SHA256=${{ steps.cert.outputs.hash }} && exit 0
+            echo "Percobaan $i gagal (mis. Maven 429), tunggu 60 detik lalu ulangi"
+            sleep 60
+          done
+          exit 1
 
       - uses: actions/upload-artifact@v4
         with:
