@@ -591,7 +591,7 @@ class PanelView(ctx: Context, val mode: Int, private val ctl: PanelController) :
         rf.set(cc(93f), cc(313f) + yo, cc(397f), cc(590f) + yo)
         glass(c, RectF(rf), cc(56f), a, 0.16f)
         ccCircle(c, "airplane", cc(175f), cc(395f) + yo, cc(55f), a, ctl.airplaneOn(), R.drawable.ic_a_airplane, tint = Color.parseColor("#FF9F0A"))
-        ccCircle(c, "hotspot", cc(314f), cc(395f) + yo, cc(55f), a, false, R.drawable.ic_a_hotpost)
+        ccCircle(c, "hotspot", cc(314f), cc(395f) + yo, cc(55f), a, false, R.drawable.ic_a_hotspot)
         ccCircle(c, "wifi", cc(175f), cc(534f) + yo, cc(55f), a, ctl.wifiOn(), R.drawable.ic_a_wifi)
         ccCircle(c, "data", cc(283f), cc(505f) + yo, cc(25f), a, ctl.dataOn(), R.drawable.ic_a_data, tint = Color.parseColor("#30D158"))
         ccCircle(c, "bt", cc(344f), cc(505f) + yo, cc(25f), a, ctl.btOn(), R.drawable.ic_a_bluetooth)
