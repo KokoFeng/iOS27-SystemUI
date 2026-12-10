@@ -34,6 +34,7 @@ import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.MediaStore
@@ -88,6 +89,12 @@ class PanelView(ctx: Context, val mode: Int, private val ctl: PanelController) :
     var sharp: Bitmap? = null
     var blur: Bitmap? = null
     var onGone: (() -> Unit)? = null
+    var onOpened: (() -> Unit)? = null
+    var onClosing: (() -> Unit)? = null
+    var lastPullT = SystemClock.uptimeMillis()
+    var closeT = 0L
+    var opened = false
+    val isPulling get() = pulling && !opened && !closing
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -123,19 +130,19 @@ class PanelView(ctx: Context, val mode: Int, private val ctl: PanelController) :
 
     val progress get() = prog.v / 100f
 
-    fun beginReady() { ready = true; refresh(); invalidate() }
+    fun beginReady() { ready = true; prepBright(); refresh(); invalidate() }
 
     // ---------------------------------------------------------------- tarikan dari tepi atas
 
-    fun setPull(f: Float) { pulling = true; closing = false; val v = f.coerceIn(0f, 1f) * 100f; prog.v = v; prog.tgt = v; prog.vel = 0f; invalidate() }
+    fun setPull(f: Float) { lastPullT = SystemClock.uptimeMillis(); pulling = true; closing = false; val v = f.coerceIn(0f, 1f) * 100f; prog.v = v; prog.tgt = v; prog.vel = 0f; invalidate() }
 
     fun releasePull(vy: Float) {
         pulling = false
         if (progress > 0.30f || vy > 1100f * d) open() else close()
     }
 
-    fun open() { closing = false; pulling = false; prog.z = 0.86f; prog.w = 20f; prog.tgt = 100f; refresh(); invalidate() }
-    fun close() { closing = true; pulling = false; prog.z = 1f; prog.w = 24f; prog.tgt = 0f; invalidate() }
+    fun open() { opened = true; onOpened?.invoke(); closing = false; pulling = false; prog.z = 0.86f; prog.w = 20f; prog.tgt = 100f; refresh(); invalidate() }
+    fun close() { closeT = SystemClock.uptimeMillis(); opened = false; onClosing?.invoke(); closing = true; pulling = false; prog.z = 1f; prog.w = 24f; prog.tgt = 0f; invalidate() }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         if (e.keyCode == KeyEvent.KEYCODE_BACK) { if (e.action == KeyEvent.ACTION_UP) close(); return true }
@@ -146,6 +153,7 @@ class PanelView(ctx: Context, val mode: Int, private val ctl: PanelController) :
         icons.values.forEach { it?.recycle() }; icons.clear()
         sharp?.recycle(); sharp = null
         blur?.recycle(); blur = null
+        bright?.recycle(); bright = null
         super.onDetachedFromWindow()
     }
 
@@ -209,46 +217,82 @@ class PanelView(ctx: Context, val mode: Int, private val ctl: PanelController) :
         ColorMatrixColorFilter(cm)
     }
 
-    /** kaca: blur latar yang sama dengan latar layar, dicerahkan, + tint, kilau atas, dan rim */
+    private var bright: Bitmap? = null
+    private val gbox = RectF()
+    private val gband = RectF()
+    private val srcR = Rect()
+    private val gm = android.graphics.Matrix()
+    private val unitRim: Shader = LinearGradient(0f, 0f, 1f, 1f,
+        intArrayOf(Color.argb(150, 255, 255, 255), Color.argb(34, 255, 255, 255), Color.argb(28, 255, 255, 255), Color.argb(110, 255, 255, 255)),
+        floatArrayOf(0f, 0.3f, 0.7f, 1f), Shader.TileMode.CLAMP)
+    private val unitTop: Shader = LinearGradient(0f, 0f, 0f, 1f, Color.argb(70, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP)
+
+    private fun prepBright() {
+        val b = blur ?: return
+        bright?.recycle()
+        val nb = Bitmap.createBitmap(b.width, b.height, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(nb)
+        val pp = Paint(Paint.FILTER_BITMAP_FLAG)
+        pp.colorFilter = brighten
+        cv.drawBitmap(b, 0f, 0f, pp)
+        bright = nb
+    }
+
+    /** kaca: blur latar (sudah dicerahkan sekali) hanya digambar di area tile, + tint, kilau atas, dan rim */
     private fun glass(c: Canvas, r: RectF, rad: Float, alpha: Float, dark: Float = 0.10f, tint: Int = 0) {
+        gbox.set(r)   // salin: pemanggil boleh memakai ulang RectF miliknya
         path.reset()
-        path.addRoundRect(r, rad, rad, Path.Direction.CW)
+        path.addRoundRect(gbox, rad, rad, Path.Direction.CW)
         c.save()
         c.clipPath(path)
-        val bl = blur
-        if (bl != null) {
-            bp.colorFilter = brighten
+        val bl = bright
+        if (bl != null && width > 0 && height > 0) {
+            val sx = bl.width / width.toFloat()
+            val sy = bl.height / height.toFloat()
+            val l = (gbox.left * sx).toInt().coerceIn(0, bl.width - 1)
+            val t = (gbox.top * sy).toInt().coerceIn(0, bl.height - 1)
+            val rr = max(l + 1, (gbox.right * sx).toInt().coerceIn(1, bl.width))
+            val bb = max(t + 1, (gbox.bottom * sy).toInt().coerceIn(1, bl.height))
+            srcR.set(l, t, rr, bb)
+            bp.colorFilter = null
             bp.alpha = (255f * alpha).toInt()
-            rf.set(0f, 0f, width.toFloat(), height.toFloat())
-            c.drawBitmap(bl, null, rf, bp)
-            bp.colorFilter = null; bp.alpha = 255
+            c.drawBitmap(bl, srcR, gbox, bp)
+            bp.alpha = 255
         } else {
+            p.shader = null
             p.color = Color.argb((90f * alpha).toInt(), 40, 44, 56)
-            c.drawRect(r, p)
+            c.drawRect(gbox, p)
         }
         p.shader = null
+        p.style = Paint.Style.FILL
         p.color = Color.argb((255f * dark * alpha).toInt(), 0, 0, 0)
-        c.drawRect(r, p)
+        c.drawRect(gbox, p)
         p.color = Color.argb((255f * 0.13f * alpha).toInt(), 255, 255, 255)
-        c.drawRect(r, p)
+        c.drawRect(gbox, p)
         if (tint != 0) {
             p.color = Color.argb((Color.alpha(tint) * alpha).toInt(), Color.red(tint), Color.green(tint), Color.blue(tint))
-            c.drawRect(r, p)
+            c.drawRect(gbox, p)
         }
-        p.shader = LinearGradient(0f, r.top, 0f, r.top + min(r.height(), 46f * d),
-            Color.argb((70f * alpha).toInt(), 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP)
-        c.drawRect(r, p)
+        val band = min(gbox.height(), 46f * d)
+        gm.setScale(1f, band)
+        gm.postTranslate(0f, gbox.top)
+        unitTop.setLocalMatrix(gm)
+        p.shader = unitTop
+        p.alpha = (255f * alpha).toInt()
+        gband.set(gbox.left, gbox.top, gbox.right, gbox.top + band)
+        c.drawRect(gband, p)
         p.shader = null
         c.restore()
         val sw = 1.1f * d
-        rf.set(r); rf.inset(sw / 2f, sw / 2f)
+        gband.set(gbox); gband.inset(sw / 2f, sw / 2f)
         p.style = Paint.Style.STROKE; p.strokeWidth = sw
-        p.shader = LinearGradient(r.left, r.top, r.right, r.bottom,
-            intArrayOf(Color.argb((150f * alpha).toInt(), 255, 255, 255), Color.argb((34f * alpha).toInt(), 255, 255, 255),
-                Color.argb((28f * alpha).toInt(), 255, 255, 255), Color.argb((110f * alpha).toInt(), 255, 255, 255)),
-            floatArrayOf(0f, 0.3f, 0.7f, 1f), Shader.TileMode.CLAMP)
-        c.drawRoundRect(rf, rad - sw / 2f, rad - sw / 2f, p)
-        p.shader = null; p.style = Paint.Style.FILL
+        gm.setScale(gbox.width(), gbox.height())
+        gm.postTranslate(gbox.left, gbox.top)
+        unitRim.setLocalMatrix(gm)
+        p.shader = unitRim
+        p.alpha = (255f * alpha).toInt()
+        c.drawRoundRect(gband, rad - sw / 2f, rad - sw / 2f, p)
+        p.shader = null; p.style = Paint.Style.FILL; p.alpha = 255
     }
 
     private fun circle(c: Canvas, cx: Float, cy: Float, r: Float, alpha: Float, tint: Int = 0, dark: Float = 0.10f) {
@@ -300,7 +344,7 @@ class PanelView(ctx: Context, val mode: Int, private val ctl: PanelController) :
         if (mode == 0) drawNotif(c, w, h, pr) else drawControl(c, w, h, pr)
 
         if (now - lastRefresh > 1_000_000_000L && progress > 0.9f) refresh()
-        if (busy || pulling || true) postInvalidateOnAnimation()
+        if (busy || pulling || csSliderTouch || mode0 != 0 || closing || progress < 0.99f) postInvalidateOnAnimation() else postInvalidateDelayed(500)
     }
 
     private fun refresh() {
@@ -437,7 +481,15 @@ class PanelView(ctx: Context, val mode: Int, private val ctl: PanelController) :
         }
 
         if (visible.isEmpty() && hiddenCount == 0) {
-            text(c, ctl.t("No Older Notifications"), w / 2f, bottomLimit - 18f * d, 15f * d, Color.argb(190, 255, 255, 255), a, Paint.Align.CENTER, font)
+            if (!ctl.listenerOn()) {
+                val r = RectF(mg, bottomLimit - 84f * d, w - mg, bottomLimit - 8f * d)
+                glass(c, r, 24f * d, a)
+                text(c, ctl.t("Notification access is off"), w / 2f, r.top + 33f * d, 16f * d, Color.WHITE, a, Paint.Align.CENTER, font)
+                text(c, ctl.t("Tap to enable"), w / 2f, r.top + 58f * d, 14f * d, Color.argb(200, 255, 255, 255), a, Paint.Align.CENTER, body)
+                hits.add(Hit(r, "enableAccess"))
+            } else {
+                text(c, ctl.t("No Older Notifications"), w / 2f, bottomLimit - 18f * d, 15f * d, Color.argb(190, 255, 255, 255), a, Paint.Align.CENTER, font)
+            }
         }
 
         c.save()
@@ -933,6 +985,7 @@ class PanelView(ctx: Context, val mode: Int, private val ctl: PanelController) :
             "hideGroup" -> { hiddenPkgs.add(h.ref); swipeX.tgt = 0f; swipeKey = null; swipeOpen = false }
             "clearCard" -> { ctl.clear(h.ref); swipeX.tgt = 0f; swipeKey = null; swipeOpen = false }
             "unhide" -> hiddenPkgs.clear()
+            "enableAccess" -> { ctl.openAccessSettings(); close() }
             "torch" -> ctl.act("torch", this)
             "camera" -> ctl.act("camera", this)
         }
@@ -975,7 +1028,8 @@ class PanelController(
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.LEFT
@@ -985,8 +1039,14 @@ class PanelController(
         v.isFocusable = true
         v.isFocusableInTouchMode = true
         v.onGone = { if (view === v) removeNow() }
+        // saat ditarik jendela tidak boleh menelan sentuhan; baru bisa disentuh setelah terbuka penuh
+        v.onOpened = { if (view === v) setTouchable(v, true) }
+        v.onClosing = { if (view === v) setTouchable(v, false) }
+        winLp = lp
         try { wm.addView(v, lp) } catch (_: Throwable) { return }
         view = v
+        h.removeCallbacks(watchdog)
+        h.postDelayed(watchdog, 400)
         refreshState()
         v.setSliders(bright, volumeLevel())
         capture(v)
@@ -1002,7 +1062,30 @@ class PanelController(
 
     fun remove() { removeNow() }
 
+    private var winLp: WindowManager.LayoutParams? = null
+
+    private fun setTouchable(v: PanelView, on: Boolean) {
+        val l = winLp ?: return
+        val f = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        l.flags = if (on) l.flags and f.inv() else l.flags or f
+        runCatching { wm.updateViewLayout(v, l) }
+        if (on) runCatching { v.requestFocus() }
+    }
+
+    /** jaring pengaman: panel yang macet (tarikan tak selesai / penutupan tak tuntas) dibuang agar layar tidak terkunci */
+    private val watchdog = object : Runnable {
+        override fun run() {
+            val v = view ?: return
+            val now = SystemClock.uptimeMillis()
+            if (v.isPulling && now - v.lastPullT > 900) v.releasePull(0f)
+            if (v.closeT != 0L && !v.opened && now - v.closeT > 1500) { removeNow(); return }
+            if (!v.opened && v.closeT == 0L && now - v.lastPullT > 6000) { removeNow(); return }
+            h.postDelayed(this, 400)
+        }
+    }
+
     private fun removeNow() {
+        h.removeCallbacks(watchdog)
         view?.let { runCatching { wm.removeView(it) } }
         view = null
     }
@@ -1057,25 +1140,57 @@ class PanelController(
 
     // ------------------------------------------------------------------ notifikasi
 
+    fun listenerOn(): Boolean = IslandSources.listener != null
+
+    fun openAccessSettings() { go(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+
+    private val avatarCache = HashMap<String, Bitmap?>()
+
+    private fun lastMessage(ex: android.os.Bundle): String {
+        try {
+            val lines = ex.getCharSequenceArray(android.app.Notification.EXTRA_TEXT_LINES)
+            if (lines != null && lines.isNotEmpty()) return lines.last().toString()
+        } catch (_: Throwable) {}
+        try {
+            val msgs = ex.getParcelableArray(android.app.Notification.EXTRA_MESSAGES)
+            val b = msgs?.lastOrNull() as? android.os.Bundle
+            val t = b?.getCharSequence("text")
+            if (t != null) return t.toString()
+        } catch (_: Throwable) {}
+        return ""
+    }
+
     fun notifs(): List<NCard> {
         val l = IslandSources.listener ?: return emptyList()
         val arr: Array<StatusBarNotification> = try { l.activeNotifications ?: return emptyList() } catch (_: Throwable) { return emptyList() }
         val pm = svc.packageManager
-        val out = ArrayList<NCard>()
+        // ringkasan grup hanya dipakai bila grup itu tidak punya anak
+        val groupsWithChildren = HashSet<String>()
         for (s in arr) {
             val n = s.notification ?: continue
+            if ((n.flags and android.app.Notification.FLAG_GROUP_SUMMARY) == 0) groupsWithChildren.add(s.packageName + "|" + (n.group ?: ""))
+        }
+        val out = ArrayList<NCard>()
+        for (s in arr.sortedByDescending { it.postTime }.take(60)) {
+            val n = s.notification ?: continue
             if (s.packageName == svc.packageName) continue
-            if ((n.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0) continue
-            if ((n.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0) continue
-            val ex = n.extras
+            val ongoing = (n.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0
+            if (ongoing && (n.flags and android.app.Notification.FLAG_NO_CLEAR) != 0) continue
+            val isSummary = (n.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0
+            if (isSummary && groupsWithChildren.contains(s.packageName + "|" + (n.group ?: ""))) continue
+            val ex = n.extras ?: continue
             val title = ex.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() ?: ""
-            val text = (ex.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(android.app.Notification.EXTRA_TEXT))?.toString() ?: ""
+            var text = (ex.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(android.app.Notification.EXTRA_TEXT))?.toString() ?: ""
+            if (text.isEmpty()) text = lastMessage(ex)
+            if (text.isEmpty()) text = n.tickerText?.toString() ?: ""
             if (title.isEmpty() && text.isEmpty()) continue
             val app = try { pm.getApplicationLabel(pm.getApplicationInfo(s.packageName, 0)).toString() } catch (_: Throwable) { s.packageName }
             val icon = iconOf(s.packageName)
-            val av = try { n.getLargeIcon()?.loadDrawable(svc)?.let { toBmp(it) } } catch (_: Throwable) { null }
+            val ak = s.key + "|" + s.postTime
+            val av = avatarCache.getOrPut(ak) { try { n.getLargeIcon()?.loadDrawable(svc)?.let { toBmp(it) } } catch (_: Throwable) { null } }
             out.add(NCard(s.key, s.packageName, app, title, text, s.postTime, icon, av, n.contentIntent))
         }
+        if (avatarCache.size > 120) avatarCache.clear()
         return out
     }
 

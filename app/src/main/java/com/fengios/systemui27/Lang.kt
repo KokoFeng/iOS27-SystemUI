@@ -193,6 +193,8 @@ object Lang {
         "Hide" to "Sembunyikan",
         "more" to "lainnya",
         "Not Playing" to "Tidak Memutar",
-        "Focus" to "Fokus"
+        "Focus" to "Fokus",
+        "Notification access is off" to "Akses notifikasi mati",
+        "Tap to enable" to "Ketuk untuk mengaktifkan"
     )
 }
